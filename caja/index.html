@@ -633,8 +633,8 @@ let PRODUCTOS = [
 const COMBOS = [
   {id:"FERNET-COCA", nombre:"Fernet 750 + Coca-Cola 2,25 L", precio:23300, precioLista:24500, ejemplo:false,
    componentes:[{nombre:"Fernet 750", codigos:["4492","341298"], cant:1},{nombre:"Coca-Cola 2,25 L", codigos:["3127","3126"], cant:1}]},
-  // 29/11 (dictado Gustavo): vodka Skyy, Smirnoff o Sernova + 2 Speed grandes = 10% de descuento sobre los 3 (cualquier medio de pago).
-  {id:"VODKA-SPEED", nombre:"Vodka (Skyy / Smirnoff / Sernova) + 2 Speed grandes", pct:0.10, ejemplo:false,
+  // 29/11 (dictado Gustavo): vodka Skyy, Smirnoff o Sernova + 2 Speed grandes = 10% de descuento sobre los 3 (todos los medios menos tarjeta de crédito).
+  {id:"VODKA-SPEED", nombre:"Vodka (Skyy / Smirnoff / Sernova) + 2 Speed grandes", pct:0.10, noPagos:["Crédito"], ejemplo:false,
    componentes:[{nombre:"Vodka Skyy, Smirnoff o Sernova", cant:1, codigos:["10750","10751","10752","10753","10754","10755","10756","10757","10758","10759","10760","341081","341698","341833","342574",
       "10762","10763","10764","10765","10766","10767","10768","10769","10770","10771","10772",
       "10406","10407","10408","10409","10410","10411","11757","341760"]},
@@ -645,6 +645,7 @@ function aplicarCombos(){
   carrito.forEach(l=>{ l.comboU=0; l.comboD=0; });
   combosAplicados=[];
   COMBOS.forEach(cb=>{
+    if (cb.noPagos && cb.noPagos.includes(pago)) return;
     const lineas = cb.componentes.map(c=>carrito.filter(l=>c.codigos.includes(l.p.cod)));
     const disp = (c,ls)=>ls.reduce((a,l)=>a+Math.floor(l.q-(l.comboU||0)),0);
     const n = Math.min(...cb.componentes.map((c,i)=>Math.floor(disp(c,lineas[i])/c.cant)));
