@@ -633,6 +633,12 @@ let PRODUCTOS = [
 const COMBOS = [
   {id:"FERNET-COCA", nombre:"Fernet 750 + Coca-Cola 2,25 L", precio:23300, precioLista:24500, ejemplo:false,
    componentes:[{nombre:"Fernet 750", codigos:["4492","341298"], cant:1},{nombre:"Coca-Cola 2,25 L", codigos:["3127","3126"], cant:1}]},
+  // 29/11 (dictado Gustavo): vodka Skyy, Smirnoff o Sernova + 2 Speed grandes = 10% de descuento sobre los 3 (cualquier medio de pago).
+  {id:"VODKA-SPEED", nombre:"Vodka (Skyy / Smirnoff / Sernova) + 2 Speed grandes", pct:0.10, ejemplo:false,
+   componentes:[{nombre:"Vodka Skyy, Smirnoff o Sernova", cant:1, codigos:["10750","10751","10752","10753","10754","10755","10756","10757","10758","10759","10760","341081","341698","341833","342574",
+      "10762","10763","10764","10765","10766","10767","10768","10769","10770","10771","10772",
+      "10406","10407","10408","10409","10410","10411","11757","341760"]},
+     {nombre:"Speed grande", cant:2, codigos:["4230","4231","4232","342114"]}]},
 ];
 let combosAplicados = [];
 function aplicarCombos(){
@@ -646,10 +652,10 @@ function aplicarCombos(){
     let lista=0; const usadas=[];
     cb.componentes.forEach((c,i)=>{ let falta=n*c.cant;
       lineas[i].slice().sort((a,b)=>b.p.precio-a.p.precio).forEach(l=>{ const toma=Math.min(falta, Math.floor(l.q-l.comboU)); if (toma>0){ l.comboU+=toma; falta-=toma; lista+=toma*l.p.precio; usadas.push([l,toma*l.p.precio]); } }); });
-    const pu = pago==="Efectivo" ? cb.precio : (cb.precioLista || Math.round(cb.precio*(1+(cb.recargoNoEfe||0))));
-    const ahorro=Math.max(0, lista-n*pu);
+    const pu = cb.pct ? Math.round(lista/n*(1-cb.pct)) : pago==="Efectivo" ? cb.precio : (cb.precioLista || Math.round(cb.precio*(1+(cb.recargoNoEfe||0))));
+    const ahorro = cb.pct ? lista*cb.pct : Math.max(0, lista-n*pu);
     usadas.forEach(([l,imp])=>{ l.comboD += lista>0 ? ahorro*imp/lista : 0; });
-    combosAplicados.push({nombre:cb.nombre, n, ahorro, precio:pu, efe:pago==="Efectivo", ejemplo:cb.ejemplo});
+    combosAplicados.push({nombre:cb.nombre, n, ahorro, precio:pu, pct:cb.pct, efe:pago==="Efectivo", ejemplo:cb.ejemplo});
   });
 }
 const PAGOS = ["Efectivo","Débito","Crédito","Transferencia","QR","Cuenta corriente"];
@@ -1007,7 +1013,7 @@ function render(flash){
   if (t.oferta>0) rows.push(`<div class="neg"><span>Ofertas por cantidad</span><span>−${fmt(t.oferta)}</span></div>`);
   if (t.combo>0) rows.push(`<div class="neg"><span>Combos de oferta</span><span>−${fmt(t.combo)}</span></div>`);
   $("comboBanner").hidden=!combosAplicados.length;
-  $("comboBanner").innerHTML=combosAplicados.map(c=>`<b>¡COMBO DE OFERTA!</b> ${c.nombre}${c.n>1?" ×"+c.n:""} · ${fmt(c.precio)} ${c.efe?"en efectivo":"(precio de lista; en efectivo es menos)"} · ahorro ${fmt(c.ahorro)}${c.ejemplo?' <small>(precio de ejemplo)</small>':''}`).join("<br>");
+  $("comboBanner").innerHTML=combosAplicados.map(c=>`<b>¡COMBO DE OFERTA!</b> ${c.nombre}${c.n>1?" ×"+c.n:""} · ${c.pct?"−"+Math.round(c.pct*100)+"%":fmt(c.precio)+" "+(c.efe?"en efectivo":"(precio de lista; en efectivo es menos)")} · ahorro ${fmt(c.ahorro)}${c.ejemplo?' <small>(precio de ejemplo)</small>':''}`).join("<br>");
   if (t.efe>0) rows.push(`<div class="neg"><span>Descuento efectivo</span><span>−${fmt(t.efe)}</span></div>`);
   if (t.recCig>0) rows.push(`<div><span>Recargo cigarrillos 10% (no efectivo)</span><span>+${fmt(t.recCig)}</span></div>`);
   if (t.ajuste) rows.push(`<div class="neg"><span>${t.ajuste<0?"Descuento":"Recargo"} especial</span><span>${t.ajuste<0?"−":"+"}${fmt(Math.abs(t.ajuste))}</span></div>`);
