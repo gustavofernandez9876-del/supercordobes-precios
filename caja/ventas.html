@@ -12,8 +12,8 @@ button{cursor:pointer}main{padding:12px 16px 40px;max-width:720px;margin:auto}
 .big{background:var(--ac);color:#fff;border-radius:16px;padding:16px;margin-bottom:12px}.big b{font-size:32px;display:block}
 .card{background:var(--card);border:1px solid var(--ln);border-radius:14px;padding:12px 14px;margin-bottom:12px}
 .card h2{font-size:14px;margin:0 0 8px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
-.l{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px dashed var(--ln)}.l:last-child{border:0}
-.num{font-variant-numeric:tabular-nums;font-weight:600}.mut{color:var(--mut);font-size:13px}
+.l{display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-bottom:1px dashed var(--ln)}.l:last-child{border:0}
+.num{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}.mut{color:var(--mut);font-size:13px}
 .v{padding:8px 0;border-bottom:1px solid var(--ln)}.v:last-child{border:0}.v small{color:var(--mut)}
 .nc{color:var(--off)}.est{font-size:12px;color:var(--mut)}
 </style></head><body>
@@ -41,8 +41,10 @@ function rango(){const d=new Date($("dia").value+"T12:00"),m=$("modo").value;let
 $("dia").onchange=cargar;$("modo").onchange=cargar;["fc","ft","fv"].forEach(i=>$(i).onchange=pintar);
 let DATA=null,CAJAS={};
 async function cargar(){ $("est").textContent="Cargando…";
-  try{ const ds=rango(); const [rs,c]=await Promise.all([Promise.all(ds.map(d=>fetch(`${FB}/dias/${d}.json`).then(r=>r.json()).catch(()=>null))),fetch(`${FB}/cajas.json`)]);
-    DATA={ventas:{},cobros:{}}; rs.forEach((x,i)=>{ if(!x) return; for(const t of ["ventas","cobros"]) for(const [k,v] of Object.entries(x[t]||{})) DATA[t][k]=Object.assign({_d:ds[i]},v); });
+  try{ const ds=rango(); const sig=(()=>{const x=new Date(ds[ds.length-1]+"T12:00");x.setDate(x.getDate()+1);return iso(x)})();   // cierres del día siguiente: el turno de la noche cierra después de las 12
+    const [rs,c,cs2]=await Promise.all([Promise.all(ds.map(d=>fetch(`${FB}/dias/${d}.json`).then(r=>r.json()).catch(()=>null))),fetch(`${FB}/cajas.json`),fetch(`${FB}/dias/${sig}/cierres.json`).then(r=>r.json()).catch(()=>null)]);
+    DATA={ventas:{},cobros:{},cierres:{}}; rs.forEach((x,i)=>{ if(!x) return; for(const t of ["ventas","cobros","cierres"]) for(const [k,v] of Object.entries(x[t]||{})) if(v) DATA[t][k]=Object.assign({_d:ds[i]},v); });
+    for(const [k,v] of Object.entries(cs2||{})) if(v&&!DATA.cierres[k]) DATA.cierres[k]=v;
     DATA.rango=ds.length>1?`${ds[0].split("-").reverse().join("/")} al ${ds[ds.length-1].split("-").reverse().join("/")}`:"";
     CAJAS=await c.json()||{}; pintar();
     $("est").textContent="Actualizado "+new Date().toLocaleTimeString("es-AR")+" · se actualiza solo cada 30 s"+estCajas();
@@ -52,10 +54,19 @@ function pintar(){ if(!DATA) return;
   const todas=Object.values(DATA.ventas||{}), cobros=Object.values(DATA.cobros||{});
   const cs=[...new Set(todas.map(v=>v.caja).concat(cobros.map(c=>c.caja)))].filter(Boolean).sort();
   const opt=(id,tit,arr)=>{const sv=$(id).value;$(id).innerHTML=`<option value="">${tit}</option>`+[...new Set(arr)].filter(Boolean).sort().map(x=>`<option ${x===sv?"selected":""}>${esc(x)}</option>`).join("");return $(id).value};
-  const sel=opt("fc","Todas las cajas",cs), st=opt("ft","Todos los turnos",todas.map(v=>v.turno)), sv=opt("fv","Todos los vendedores",todas.map(v=>v.cajero));
-  const ok=v=>(!sel||v.caja===sel)&&(!st||v.turno===st)&&(!sv||v.cajero===sv);
+  // TURNO = CAJERO (Gustavo 30/11): cada turno va desde que el cajero abre hasta que cierra la caja, a la hora que sea.
+  // Se arma con el cierre de cada venta (v.cierre); lo que todavía no se cerró va aparte, como turno ABIERTO.
+  const hm=t=>{const d=new Date(t);return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")}, dm=t=>{const d=new Date(t);return String(d.getDate()).padStart(2,"0")+"/"+String(d.getMonth()+1).padStart(2,"0")};
+  const kT=o=>o.cierre?("c|"+o.cierre):("a|"+(o.caja||"?")), grupos={};
+  todas.forEach(v=>{ if(v.baja) return; const k=kT(v), g=grupos[k]=grupos[k]||{k,caja:v.caja,cierre:v.cierre,ini:0,fin:0,caj:{}}; if(v.ts){ if(!g.ini||v.ts<g.ini) g.ini=v.ts; if(v.ts>g.fin) g.fin=v.ts; } g.caj[v.cajero||"?"]=(g.caj[v.cajero||"?"]||0)+1; });
+  Object.values(grupos).forEach(g=>{ const c=g.cierre&&(DATA.cierres||{})[g.cierre], nom=Object.entries(g.caj).sort((a,b)=>b[1]-a[1]).map(x=>x[0]);
+    const quien=(c&&(c.responsable||c.quien))||(g.cierre?nom[0]:nom.join(" + ")), f=t=>t?((DATA.rango?dm(t)+" ":"")+hm(t)):"?", tc=(c&&+c.ts)||(/^C\d{12,}$/.test(g.cierre||"")?+g.cierre.slice(1):0);
+    g.label=`${g.caja} · ${quien} · ${f(g.ini)} a ${f(g.fin)} · `+(g.cierre?(tc?"cerró "+f(tc):"cerrado"):"ABIERTO (sin cerrar)"); });
+  const sel=opt("fc","Todas las cajas",cs), sv=opt("fv","Todos los vendedores",todas.map(v=>v.cajero));
+  const svT=$("ft").value; $("ft").innerHTML=`<option value="">Todos los turnos</option>`+Object.values(grupos).sort((a,b)=>a.ini-b.ini).map(g=>`<option value="${esc(g.k)}" ${g.k===svT?"selected":""}>${esc(g.label)}</option>`).join(""); const st=$("ft").value;
+  const ok=v=>(!sel||v.caja===sel)&&(!st||kT(v)===st)&&(!sv||v.cajero===sv);
   const vs=todas.filter(v=>!v.baja&&ok(v)).sort((a,b)=>(b.ts||0)-(a.ts||0));
-  const cb=cobros.filter(c=>(!sel||c.caja===sel)&&(!st||c.turno===st)&&(!sv||c.cajero===sv));
+  const cb=cobros.filter(c=>(!sel||c.caja===sel)&&(!st||kT(c)===st)&&(!sv||c.cajero===sv));
   const hh=v=>{let h=v.ts?new Date(v.ts).getHours():(()=>{const m=String(v.hora||"").match(/(\d+):/);if(!m)return null;let x=+m[1];if(/p\.?\s?m/i.test(v.hora)&&x<12)x+=12;if(/a\.?\s?m/i.test(v.hora)&&x===12)x=0;return x})();return h==null?"?":String(h).padStart(2,"0")+" h"};
   const hor={},tur={},dia={};
   let tot=0;const med={},comp={},caj={},cjr={};
@@ -63,18 +74,18 @@ function pintar(){ if(!DATA) return;
     (v.pagos&&v.pagos.length?v.pagos:[{medio:v.pago,monto:v.total}]).forEach(p=>med[p.medio||"?"]=(med[p.medio||"?"]||0)+sg*(+p.monto||0));
     const k=v.nc?"Nota de crédito":(v.comp||"?");(comp[k]=comp[k]||{n:0,t:0}).n++;comp[k].t+=t;
     (caj[v.caja]=caj[v.caja]||{n:0,t:0}).n++;caj[v.caja].t+=t;(cjr[v.cajero||"?"]=cjr[v.cajero||"?"]||{n:0,t:0}).n++;cjr[v.cajero||"?"].t+=t;
-    const H=hh(v);(hor[H]=hor[H]||{n:0,t:0}).n++;hor[H].t+=t;const T=v.turno||"?";(tur[T]=tur[T]||{n:0,t:0}).n++;tur[T].t+=t;
+    const H=hh(v);(hor[H]=hor[H]||{n:0,t:0}).n++;hor[H].t+=t;const T=kT(v);(tur[T]=tur[T]||{n:0,t:0}).n++;tur[T].t+=t;
     const D=(v._d||"").split("-").reverse().join("/");(dia[D]=dia[D]||{n:0,t:0}).n++;dia[D].t+=t;});
   const ord=(o)=>Object.fromEntries(Object.entries(o).sort((a,b)=>a[0].localeCompare(b[0])));
   const lstO=(o,f)=>Object.entries(o).map(([k,x])=>`<div class="l"><span>${esc(k)} <span class="mut">(${x.n})</span></span><span class="num">${fmt(f(x))}</span></div>`).join("")||'<div class="mut">Sin datos</div>';
   const tc=cb.reduce((a,c)=>a+(+c.monto||0),0);
   const lst=(o,f)=>Object.entries(o).sort((a,b)=>Math.abs(f(b[1]))-Math.abs(f(a[1]))).map(([k,x])=>`<div class="l"><span>${esc(k)}${x.n!=null?` <span class="mut">(${x.n})</span>`:""}</span><span class="num">${fmt(f(x))}</span></div>`).join("")||'<div class="mut">Sin datos</div>';
-  $("m").innerHTML=`<div class="big">Total vendido${DATA.rango?" · "+DATA.rango:""}${sel?" · "+esc(sel):""}${st?" · "+esc(st):""}${sv?" · "+esc(sv):""}<b>${fmt(tot)}</b>${vs.length} comprobantes${tc?` · cobros de cuenta corriente ${fmt(tc)}`:""}</div>
+  $("m").innerHTML=`<div class="big">Total vendido${DATA.rango?" · "+DATA.rango:""}${sel?" · "+esc(sel):""}${st&&grupos[st]?" · "+esc(grupos[st].label):""}${sv?" · "+esc(sv):""}<b>${fmt(tot)}</b>${vs.length} comprobantes${tc?` · cobros de cuenta corriente ${fmt(tc)}`:""}</div>
   <div class="card"><h2>Por caja</h2>${lst(caj,x=>x.t)}</div>
   <div class="card"><h2>Por forma de pago</h2>${lst(Object.fromEntries(Object.entries(med).map(([k,t])=>[k,{t}])),x=>x.t)}</div>
   <div class="card"><h2>Por comprobante</h2>${lst(comp,x=>x.t)}</div>
   <div class="card"><h2>Por vendedor</h2>${lst(cjr,x=>x.t)}</div>
-  <div class="card"><h2>Por turno</h2>${lst(tur,x=>x.t)}</div>
+  <div class="card"><h2>Por turno (cada cajero, de que abre a que cierra)</h2>${lstO(Object.fromEntries(Object.entries(tur).sort((a,b)=>((grupos[a[0]]||{}).ini||0)-((grupos[b[0]]||{}).ini||0)).map(([k,x])=>[(grupos[k]||{}).label||k,x])),x=>x.t)}</div>
   ${Object.keys(dia).length>1?`<div class="card"><h2>Por día</h2>${lstO(Object.fromEntries(Object.entries(dia).sort((a,b)=>a[0].split("/").reverse().join().localeCompare(b[0].split("/").reverse().join()))),x=>x.t)}</div>`:""}
   <div class="card"><h2>Por hora</h2>${lstO(ord(hor),x=>x.t)}</div>
   ${cb.length?`<div class="card"><h2>Cobros de cuenta corriente</h2>${cb.map(c=>`<div class="l"><span>${esc(c.cliente)} <span class="mut">${esc(c.hora)} · ${esc(c.medio)} · ${esc(c.caja)}</span></span><span class="num">${fmt(c.monto)}</span></div>`).join("")}</div>`:""}

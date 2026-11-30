@@ -221,7 +221,7 @@ table.lt tbody tr:hover,table.lt tbody tr.sel{background:var(--soft)}
     <label for="cajero">Responsable</label>
     <input id="cajero" type="text" value="" size="10" readonly title="Se completa al ingresar con tu clave" style="cursor:pointer"><button class="btn" id="btnLogin" type="button">Cambiar cajero</button>
     <label for="turno">Turno</label>
-    <select id="turno" disabled title="Se pone solo: Mañana, Tarde o Noche según la hora en que empezó el turno (desde el cierre anterior)"><option>Mañana</option><option>Tarde</option><option>Noche</option></select>
+    <select id="turno" disabled hidden style="display:none"><option>Mañana</option><option>Tarde</option><option>Noche</option></select><b id="turnoTxt" class="num" style="color:var(--text,inherit)"></b>
     <span id="reloj" class="num"></span>
     <button class="btn" id="btnDisp" type="button">Dispositivo: pide clave</button>
     <button class="btn" id="btnCtas" type="button">Cuentas corrientes</button>
@@ -1241,6 +1241,7 @@ $("cobTodo").addEventListener("click",()=>{ const d=datosCobro(), rows=[...$("co
 $("cobX").addEventListener("click",()=>$("cobModal").hidden=true); $("cobCancel").addEventListener("click",()=>$("cobModal").hidden=true);
 $("cobOk").addEventListener("click",registrarCobro);
 function renderTurno(){
+  try{ turnoAuto(); }catch(e){}
   const caja=$("caja").value, turno=$("turno").value;
   let vs; try { vs = abiertasDe(ventas,caja); } catch(e) { vs = ventas.filter(v=>v.caja===caja && v.turno===turno && v.fecha===hoy() && !v.cierre); }
   const by = k => { const o={}; vs.forEach(v=>o[v[k]]=(o[v[k]]||0)+v.total); return o; };
@@ -1664,9 +1665,9 @@ function confirmarCierre(){
   if ($("ciFondo").value===""){ aviso("Cargá los fondos ingresados (si no hubo, poné 0)."); $("ciFondo").focus(); return; }
   const falta=MEDIOS_DECL.filter(m=>$("ciDec"+m).value==="" && Math.abs(sistemaCaja()[m])>0);
   if (falta.length){ aviso("Falta declarar: "+falta.join(", ")+". Si no hubo, poné 0."); $("ciDec"+falta[0]).focus(); return; }
-  const r=calcCierre(), id="C"+Date.now(), vs=abiertas(), cs=cobrosAb(), tur=turnoAuto();
+  const r=calcCierre(), id="C"+Date.now(), vs=abiertas(), cs=cobrosAb(), tur=turnoAuto(), abrio=primerMov().t||null;
   const billetes={}; BILLETES.forEach(b=>{ const n=+$("ciB"+b).value||0; if(n) billetes[b]=n; });
-  const c={id, ts:+id.slice(1), desde:ultimoCierreTs($("caja").value)||null, fecha:hoy(), hora:hora(), caja:$("caja").value, turno:tur, quien, responsable:$("cajero").value, fondo:r.fondo, ingresosFondos:fondosAb().map(f=>({hora:f.hora,concepto:f.concepto,quien:f.quien,monto:f.monto})), movimientos:ciMovs.slice(),
+  const c={id, ts:+id.slice(1), desde:ultimoCierreTs($("caja").value)||null, fecha:hoy(), hora:hora(), caja:$("caja").value, turno:tur, abrio, quien, responsable:$("cajero").value, fondo:r.fondo, ingresosFondos:fondosAb().map(f=>({hora:f.hora,concepto:f.concepto,quien:f.quien,monto:f.monto})), movimientos:ciMovs.slice(),
     billetes, monedas:+$("ciMon").value||0, sistema:r.sis, declarado:r.dec, diferencia:r.dif, ventaCuentaCorriente:r.cc,
     otrosCajeros:otrosCajeros(vs,$("cajero").value), comprobantes:vs.length, notasCredito:vs.filter(v=>v.nc).length, totalComprobantes:porComp(vs).total, porComp:porComp(vs), obs:$("ciObs").value.trim()};
   vs.forEach(v=>{ v.cierre=id; v.turno=tur; }); cs.forEach(x=>{ x.cierre=id; x.turno=tur; }); fondosAb().forEach(f=>f.cierre=id); guardarFondos(); cierres.push(c);
@@ -1674,7 +1675,7 @@ function confirmarCierre(){
   guardar(); try { localStorage.setItem("cajaCobrosCC",JSON.stringify(cobros)); localStorage.setItem("cajaCierres",JSON.stringify(cierres)); } catch(e) {}
   $("ciModal").hidden=true; $("ciObs").value="";
   const fila=(m)=>`<div class="tl num"><span>${m}</span><span>${fmt(c.sistema[m])} → ${c.declarado[m]==null?"—":fmt(c.declarado[m])} <b style="color:${c.diferencia[m]==null||Math.abs(c.diferencia[m])<1?"var(--accent)":"var(--off)"}">${c.diferencia[m]==null?"":(c.diferencia[m]>0?"+":c.diferencia[m]<0?"−":"")+fmt(Math.abs(c.diferencia[m]))}</b></span></div>`;
-  $("ticket").innerHTML=`<h3>Caja cerrada</h3><div style="color:var(--muted)">${c.caja} · turno ${c.turno} · ${c.fecha} ${c.hora}</div><hr>
+  $("ticket").innerHTML=`<h3>Caja cerrada</h3><div style="color:var(--muted)">${c.caja} · ${txtTurno(c)}</div><hr>
     <div class="tl"><span>Cerró</span><b>${c.quien}</b></div><div class="tl"><span>Responsable del turno</span><span>${c.responsable}</span></div>
     <div class="tl num"><span>Comprobantes</span><span>${c.comprobantes}${c.notasCredito?` (${c.notasCredito} NC)`:""} · ${fmt(c.totalComprobantes)}</span></div>${htmlOtros(c.otrosCajeros||[])}<hr>
     ${c.porComp?htmlPorComp(c.porComp)+"<hr>":""}
@@ -1697,7 +1698,7 @@ function imprimirCierre(c){
   const h=`<html><head><meta charset="utf-8"><style>@page{size:58mm auto;margin:0}body{font-family:Arial,sans-serif;font-size:11px;width:44mm;margin:0 0 0 1mm;overflow-wrap:anywhere}
   .c{text-align:center}.r{display:flex;justify-content:space-between;gap:4px}.s{font-size:10px}.t{font-size:14px;font-weight:bold}hr{border:0;border-top:1px dashed #000}</style></head><body>
   <div class="c t">SUPERCORDOBES</div><div class="c">CIERRE DE CAJA</div><hr>
-  <div>${esc(c.caja)} · turno ${esc(c.turno)}</div><div>${esc(c.fecha)} ${esc(c.hora)}</div>
+  <div>${esc(c.caja)}</div><div><b>${esc(txtTurno(c))}</b></div><div>${esc(c.fecha)} ${esc(c.hora)}</div>
   <div>Cerró: ${esc(c.quien)}</div><div>Responsable: ${esc(c.responsable)}</div><hr>
   ${(c.otrosCajeros||[]).length?`<div><b>ATENCION: INCLUYE VENTAS DE OTRO CAJERO</b></div>${c.otrosCajeros.map(x=>`<div class="s">${esc(txtOtro(x))}</div>`).join("")}<hr>`:""}
   <div class="r"><span>Comprobantes</span><span>${c.comprobantes}${c.notasCredito?` (${c.notasCredito} NC)`:""}</span></div>
@@ -1717,7 +1718,7 @@ function imprimirCierre(c){
 }
 function pintarHistCierres(){
   $("ciHist").innerHTML = cierres.slice().reverse().map(c=>{ const d=Object.values(c.diferencia).filter(x=>x!=null).reduce((a,x)=>a+x,0);
-    return `<div><span>${c.fecha} ${c.hora.slice(0,5)} · ${c.caja} · ${c.turno} · cerró ${c.quien}${(c.otrosCajeros||[]).length?` <b style="color:var(--off)">⚠ incluye ventas de ${c.otrosCajeros.map(x=>x.cajero).join(", ")} (no cerró)</b>`:""}</span><b style="color:${Math.abs(d)<1?"var(--accent)":"var(--off)"}">${Math.abs(d)<1?"sin diferencia":(d>0?"sobrante +":"faltante −")+fmt(Math.abs(d))}</b> <button class="btn" type="button" data-impc="${c.id}" style="padding:2px 8px">🖨</button></div>`; }).join("") || '<div style="color:var(--muted)">Todavía no hay cierres.</div>';
+    return `<div><span>${c.caja} · ${txtTurno(c)}${c.quien&&c.responsable&&c.quien!==c.responsable?" (cerró "+c.quien+")":""}${(c.otrosCajeros||[]).length?` <b style="color:var(--off)">⚠ incluye ventas de ${c.otrosCajeros.map(x=>x.cajero).join(", ")} (no cerró)</b>`:""}</span><b style="color:${Math.abs(d)<1?"var(--accent)":"var(--off)"}">${Math.abs(d)<1?"sin diferencia":(d>0?"sobrante +":"faltante −")+fmt(Math.abs(d))}</b> <button class="btn" type="button" data-impc="${c.id}" style="padding:2px 8px">🖨</button></div>`; }).join("") || '<div style="color:var(--muted)">Todavía no hay cierres.</div>';
 }
 $("btnCierre").addEventListener("click", async ()=>{ const b=$("btnCierre"); if (b.disabled) return; b.disabled=true; let n=0;
   try { aviso("Buscando en la nube las ventas del turno…"); n=await traerTurnoNube(); } catch(e) { aviso("Sin conexión con la nube: el cierre se arma con lo que hay en esta compu."); }
@@ -1732,10 +1733,29 @@ const totFondos=()=>fondosAb().reduce((a,f)=>a+f.monto,0);
 // queda en ese turno aunque se pase de hora (la venta de las 13:00 antes del cierre de la mañana sigue siendo Mañana;
 // las de la madrugada siguen siendo Noche). Al cerrar, el cierre y todas sus ventas quedan con el mismo turno.
 const turnoDeHora = t => { const d=new Date(t), m=d.getHours()*60+d.getMinutes(); return (m>=300&&m<720) ? "Mañana" : (m>=720&&m<1260) ? "Tarde" : "Noche"; };
-function inicioTurno(){ const caja=$("caja").value; let t=0; const ver=x=>{ if(x&&x.ts&&(!t||x.ts<t)) t=x.ts; };
-  try { const uc=ultimoCierreTs(caja); abiertasDe(ventas,caja).forEach(ver); abiertasDe(cobros,caja).forEach(ver); fondosAb().forEach(f=>{ if(f.ts>uc) ver(f); }); } catch(e) {}
-  return t||Date.now(); }
-function turnoAuto(){ const el=$("turno"), v=turnoDeHora(inicioTurno()); if(el && el.value!==v) el.value=v; return v; }
+// TURNO = CAJERO (Gustavo 30/11): el horario no importa; cada turno va desde que el cajero abre (primer fondo, venta o
+// cobro después del cierre anterior) hasta que cierra la caja, a la hora que sea. Arriba se muestra quién lo abrió y
+// a qué hora; el cierre (pantalla, ticket, historial) muestra "Turno de X · abrió … · cerró …".
+function primerMov(){ const caja=$("caja").value; let t=0, q=""; const ver=(x,n)=>{ if(x&&x.ts&&(!t||x.ts<t)){ t=x.ts; q=n||""; } };
+  try { const uc=ultimoCierreTs(caja); abiertasDe(ventas,caja).forEach(v=>ver(v,v.cajero)); abiertasDe(cobros,caja).forEach(c=>ver(c,c.cajero)); fondosAb().forEach(f=>{ if(f.ts>uc) ver(f,f.quien); }); } catch(e) {}
+  return {t, quien:q}; }
+function inicioTurno(){ return primerMov().t||Date.now(); }
+const horaMin = t => { const d=new Date(t); return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); };
+const diaMes = t => { const d=new Date(t); return String(d.getDate()).padStart(2,"0")+"/"+String(d.getMonth()+1).padStart(2,"0"); };
+const hCorta = t => (diaISO(t)===diaISO(new Date()) ? "" : diaMes(t)+" ")+horaMin(t);
+function txtTurno(c){ const fin=tsCierre(c), ini=+c.abrio||0, quien=c.responsable||c.quien||"?";
+  if(!fin) return `Turno de ${quien} · cerró ${c.fecha||""} ${String(c.hora||"").slice(0,5)}`;
+  if(!ini) return `Turno de ${quien} · cerró ${diaMes(fin)} ${horaMin(fin)}`+(c.desde?` (desde el cierre anterior, ${diaMes(c.desde)} ${horaMin(c.desde)})`:"");
+  return diaMes(ini)===diaMes(fin) ? `Turno de ${quien} · ${diaMes(fin)} · abrió ${horaMin(ini)} · cerró ${horaMin(fin)}` : `Turno de ${quien} · abrió ${diaMes(ini)} ${horaMin(ini)} · cerró ${diaMes(fin)} ${horaMin(fin)}`; }
+function turnoAuto(){ const el=$("turno"), pm=primerMov(), v=turnoDeHora(pm.t||Date.now()); if(el && el.value!==v) el.value=v;
+  try { const tx=$("turnoTxt"); if(tx){ const yo=($("cajero").value||"").trim(), uc=ultimoCierreTs($("caja").value);
+      let otros=[]; try{ otros=yo?otrosCajeros(abiertas(),yo):[]; }catch(e){}
+      tx.textContent = !pm.t ? ("sin abrir"+(uc?" · último cierre "+hCorta(uc):""))
+        : otros.length ? `⚠ ${otros.map(x=>x.cajero).join(", ")} no cerró su caja (abierta desde ${hCorta(pm.t)})`
+        : `${yo||pm.quien||"?"} · abrió ${hCorta(pm.t)}`;
+      tx.style.color = otros.length ? "var(--off)" : "";
+      tx.title = "El turno va desde que el cajero abre hasta que cierra la caja, a la hora que sea."+(otros.length?" Hay ventas de otro cajero sin cerrar: si cerrás ahora, entran en tu cierre.":""); } } catch(e) {}
+  return v; }
 setTimeout(()=>{ try{ turnoAuto(); }catch(e){} },0); setInterval(()=>{ try{ turnoAuto(); }catch(e){} },20000);
 $("caja").addEventListener("change",()=>{ try{ turnoAuto(); }catch(e){} });
 function pintarFondos(){ const fs=fondosAb(); $("ifCab").textContent=$("caja").value+" · turno "+$("turno").value+" · "+hoy()+" · total ingresado "+fmt(totFondos());
