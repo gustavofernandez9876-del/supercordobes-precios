@@ -57,11 +57,13 @@ function pintar(){ if(!DATA) return;
   // TURNO = CAJERO (Gustavo 30/11): cada turno va desde que el cajero abre hasta que cierra la caja, a la hora que sea.
   // Se arma con el cierre de cada venta (v.cierre); lo que todavía no se cerró va aparte, como turno ABIERTO.
   const hm=t=>{const d=new Date(t);return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")}, dm=t=>{const d=new Date(t);return String(d.getDate()).padStart(2,"0")+"/"+String(d.getMonth()+1).padStart(2,"0")};
-  const kT=o=>o.cierre?("c|"+o.cierre):("a|"+(o.caja||"?")), grupos={};
-  todas.forEach(v=>{ if(v.baja) return; const k=kT(v), g=grupos[k]=grupos[k]||{k,caja:v.caja,cierre:v.cierre,ini:0,fin:0,caj:{}}; if(v.ts){ if(!g.ini||v.ts<g.ini) g.ini=v.ts; if(v.ts>g.fin) g.fin=v.ts; } g.caj[v.cajero||"?"]=(g.caj[v.cajero||"?"]||0)+1; });
-  Object.values(grupos).forEach(g=>{ const c=g.cierre&&(DATA.cierres||{})[g.cierre], nom=Object.entries(g.caj).sort((a,b)=>b[1]-a[1]).map(x=>x[0]);
-    const quien=(c&&(c.responsable||c.quien))||(g.cierre?nom[0]:nom.join(" + ")), f=t=>t?((DATA.rango?dm(t)+" ":"")+hm(t)):"?", tc=(c&&+c.ts)||(/^C\d{12,}$/.test(g.cierre||"")?+g.cierre.slice(1):0);
-    g.label=`${g.caja} · ${quien} · ${f(g.ini)} a ${f(g.fin)} · `+(g.cierre?(tc?"cerró "+f(tc):"cerrado"):"ABIERTO (sin cerrar)"); });
+  // Si un cajero no cerró, sus ventas quedan igual en un renglón propio, separadas de las del que cerró después.
+  const cajDe=o=>o.cajero||(((DATA.cierres||{})[o.cierre]||{}).responsable)||"?", kT=o=>(o.cierre?("c|"+o.cierre):("a|"+(o.caja||"?")))+"|"+cajDe(o), grupos={};
+  todas.concat(cobros).forEach(v=>{ if(v.baja) return; const k=kT(v), g=grupos[k]=grupos[k]||{k,caja:v.caja,cierre:v.cierre,ini:0,fin:0,caj:{}}; if(v.ts){ if(!g.ini||v.ts<g.ini) g.ini=v.ts; if(v.ts>g.fin) g.fin=v.ts; } g.caj[cajDe(v)]=1; });
+  Object.values(grupos).forEach(g=>{ const c=g.cierre&&(DATA.cierres||{})[g.cierre], quien=Object.keys(g.caj)[0];
+    const resp=(c&&(c.responsable||c.quien))||"", ajeno=resp&&resp!==quien, oc=((c&&c.otrosCajeros)||[]).find(x=>x.cajero===quien), abr=ajeno?(oc&&oc.desde):(c&&c.abrio&&(c.abrioPropio||!(c.otrosCajeros||[]).length)?c.abrio:0); if(abr&&(!g.ini||abr<g.ini)) g.ini=abr;
+    const hoyD=iso(new Date($("dia").value+"T12:00")), f=t=>t?((DATA.rango||iso(new Date(t))!==hoyD?dm(t)+" ":"")+hm(t)):"?", tc=(c&&+c.ts)||(/^C\d{12,}$/.test(g.cierre||"")?+g.cierre.slice(1):0);
+    g.label=`${g.caja} · ${quien} · abrió ${f(g.ini)} · `+(ajeno?`NO CERRÓ (entró en el cierre de ${resp} ${f(tc)})`:g.cierre?(tc?"cerró "+f(tc):"cerrado"):"ABIERTO (sin cerrar)"); });
   const sel=opt("fc","Todas las cajas",cs), sv=opt("fv","Todos los vendedores",todas.map(v=>v.cajero));
   const svT=$("ft").value; $("ft").innerHTML=`<option value="">Todos los turnos</option>`+Object.values(grupos).sort((a,b)=>a.ini-b.ini).map(g=>`<option value="${esc(g.k)}" ${g.k===svT?"selected":""}>${esc(g.label)}</option>`).join(""); const st=$("ft").value;
   const ok=v=>(!sel||v.caja===sel)&&(!st||kT(v)===st)&&(!sv||v.cajero===sv);

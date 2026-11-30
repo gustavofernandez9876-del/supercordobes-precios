@@ -1665,9 +1665,9 @@ function confirmarCierre(){
   if ($("ciFondo").value===""){ aviso("Cargá los fondos ingresados (si no hubo, poné 0)."); $("ciFondo").focus(); return; }
   const falta=MEDIOS_DECL.filter(m=>$("ciDec"+m).value==="" && Math.abs(sistemaCaja()[m])>0);
   if (falta.length){ aviso("Falta declarar: "+falta.join(", ")+". Si no hubo, poné 0."); $("ciDec"+falta[0]).focus(); return; }
-  const r=calcCierre(), id="C"+Date.now(), vs=abiertas(), cs=cobrosAb(), tur=turnoAuto(), abrio=primerMov().t||null;
+  const r=calcCierre(), id="C"+Date.now(), vs=abiertas(), cs=cobrosAb(), tur=turnoAuto(), abrio=primerMov($("cajero").value).t||null;
   const billetes={}; BILLETES.forEach(b=>{ const n=+$("ciB"+b).value||0; if(n) billetes[b]=n; });
-  const c={id, ts:+id.slice(1), desde:ultimoCierreTs($("caja").value)||null, fecha:hoy(), hora:hora(), caja:$("caja").value, turno:tur, abrio, quien, responsable:$("cajero").value, fondo:r.fondo, ingresosFondos:fondosAb().map(f=>({hora:f.hora,concepto:f.concepto,quien:f.quien,monto:f.monto})), movimientos:ciMovs.slice(),
+  const c={id, ts:+id.slice(1), desde:ultimoCierreTs($("caja").value)||null, fecha:hoy(), hora:hora(), caja:$("caja").value, turno:tur, abrio, abrioPropio:true, quien, responsable:$("cajero").value, fondo:r.fondo, ingresosFondos:fondosAb().map(f=>({hora:f.hora,concepto:f.concepto,quien:f.quien,monto:f.monto})), movimientos:ciMovs.slice(),
     billetes, monedas:+$("ciMon").value||0, sistema:r.sis, declarado:r.dec, diferencia:r.dif, ventaCuentaCorriente:r.cc,
     otrosCajeros:otrosCajeros(vs,$("cajero").value), comprobantes:vs.length, notasCredito:vs.filter(v=>v.nc).length, totalComprobantes:porComp(vs).total, porComp:porComp(vs), obs:$("ciObs").value.trim()};
   vs.forEach(v=>{ v.cierre=id; v.turno=tur; }); cs.forEach(x=>{ x.cierre=id; x.turno=tur; }); fondosAb().forEach(f=>f.cierre=id); guardarFondos(); cierres.push(c);
@@ -1736,7 +1736,8 @@ const turnoDeHora = t => { const d=new Date(t), m=d.getHours()*60+d.getMinutes()
 // TURNO = CAJERO (Gustavo 30/11): el horario no importa; cada turno va desde que el cajero abre (primer fondo, venta o
 // cobro después del cierre anterior) hasta que cierra la caja, a la hora que sea. Arriba se muestra quién lo abrió y
 // a qué hora; el cierre (pantalla, ticket, historial) muestra "Turno de X · abrió … · cerró …".
-function primerMov(){ const caja=$("caja").value; let t=0, q=""; const ver=(x,n)=>{ if(x&&x.ts&&(!t||x.ts<t)){ t=x.ts; q=n||""; } };
+const mismoCaj=(a,b)=>String(a||"").trim().toLowerCase()===String(b||"").trim().toLowerCase();
+function primerMov(solo){ const caja=$("caja").value; let t=0, q=""; const ver=(x,n)=>{ if(x&&x.ts&&(!solo||mismoCaj(n,solo))&&(!t||x.ts<t)){ t=x.ts; q=n||""; } };
   try { const uc=ultimoCierreTs(caja); abiertasDe(ventas,caja).forEach(v=>ver(v,v.cajero)); abiertasDe(cobros,caja).forEach(c=>ver(c,c.cajero)); fondosAb().forEach(f=>{ if(f.ts>uc) ver(f,f.quien); }); } catch(e) {}
   return {t, quien:q}; }
 function inicioTurno(){ return primerMov().t||Date.now(); }
@@ -1749,10 +1750,10 @@ function txtTurno(c){ const fin=tsCierre(c), ini=+c.abrio||0, quien=c.responsabl
   return diaMes(ini)===diaMes(fin) ? `Turno de ${quien} · ${diaMes(fin)} · abrió ${horaMin(ini)} · cerró ${horaMin(fin)}` : `Turno de ${quien} · abrió ${diaMes(ini)} ${horaMin(ini)} · cerró ${diaMes(fin)} ${horaMin(fin)}`; }
 function turnoAuto(){ const el=$("turno"), pm=primerMov(), v=turnoDeHora(pm.t||Date.now()); if(el && el.value!==v) el.value=v;
   try { const tx=$("turnoTxt"); if(tx){ const yo=($("cajero").value||"").trim(), uc=ultimoCierreTs($("caja").value);
-      let otros=[]; try{ otros=yo?otrosCajeros(abiertas(),yo):[]; }catch(e){}
+      let otros=[]; const mio=yo?primerMov(yo).t:0; try{ otros=yo?otrosCajeros(abiertas(),yo):[]; }catch(e){}
       tx.textContent = !pm.t ? ("sin abrir"+(uc?" · último cierre "+hCorta(uc):""))
-        : otros.length ? `⚠ ${otros.map(x=>x.cajero).join(", ")} no cerró su caja (abierta desde ${hCorta(pm.t)})`
-        : `${yo||pm.quien||"?"} · abrió ${hCorta(pm.t)}`;
+        : otros.length ? `⚠ ${otros.map(x=>x.cajero).join(", ")} no cerró su caja (abierta desde ${hCorta(Math.min(...otros.map(x=>x.desde||Infinity),pm.t))}) · ${yo}${mio?" abrió "+hCorta(mio):" sin abrir"}`
+        : `${yo||pm.quien||"?"} · ${yo&&!mio?"sin abrir":"abrió "+hCorta(mio||pm.t)}`;
       tx.style.color = otros.length ? "var(--off)" : "";
       tx.title = "El turno va desde que el cajero abre hasta que cierra la caja, a la hora que sea."+(otros.length?" Hay ventas de otro cajero sin cerrar: si cerrás ahora, entran en tu cierre.":""); } } catch(e) {}
   return v; }
