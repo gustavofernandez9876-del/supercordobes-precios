@@ -1605,7 +1605,7 @@ const fbGet = async p => { const ctl=new AbortController(), t=setTimeout(()=>ctl
   try { const r=await fetch(`${FB_URL}/${FB_K}/${p}.json`,{cache:"no-store",signal:ctl.signal}); return r.ok ? await r.json() : null; } finally { clearTimeout(t); } };
 async function traerTurnoNube(){
   const caja=$("caja").value, dias=[diaISO(Date.now()-864e5), diaISO(new Date())];
-  const cs=[]; for (const d of dias){ const x=await fbGet(`dias/${d}/cierres`); if (x) Object.values(x).forEach(c=>{ if(c) cs.push(c); }); }
+  const cs=[]; (await Promise.all([...Array(7).keys()].map(i=>fbGet(`dias/${diaISO(Date.now()-i*864e5)}/cierres`)))).forEach(x=>{ if (x) Object.values(x).forEach(c=>{ if(c) cs.push(c); }); });   // 7 días: la compu puede no haber abierto
   CIERRES_NUBE=cs;
   let n=0;
   for (const [tipo,arr] of [["ventas",ventas],["cobros",cobros]]){
@@ -1741,7 +1741,7 @@ $("btnCierre").addEventListener("click", async ()=>{ const b=$("btnCierre"); if 
   b.disabled=false; try{ turnoAuto(); }catch(e){} abrirCierre(); if (n) aviso(`Se agregaron al cierre ${n} venta(s) de esta caja que faltaban en esta compu.`); });
 let FONDOS=[]; try{ FONDOS=JSON.parse(localStorage.getItem("cajaFondos")||"[]"); }catch(e){}
 const guardarFondos=()=>{ try{ localStorage.setItem("cajaFondos",JSON.stringify(FONDOS)); }catch(e){} };
-const fondosAb=()=>FONDOS.filter(f=>!f.cierre && f.caja===$("caja").value);
+const fondosAb=()=>{ const c=$("caja").value, uc=ultimoCierreTs(c); return FONDOS.filter(f=>!f.cierre && f.caja===c && !(f.ts && f.ts<=uc)); };   // un fondo anterior al último cierre ya quedó cerrado (01/12)
 const totFondos=()=>fondosAb().reduce((a,f)=>a+f.monto,0);
 // Turno automático (Gustavo 30/11): la caja pone sola Mañana, Tarde o Noche (antes era a mano y quedaba siempre en
 // "Mañana"). El turno empieza cuando se cierra la caja anterior y toma el nombre según la hora de su primer movimiento
