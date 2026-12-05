@@ -642,6 +642,13 @@ const COMBOS = [
   // 03/12 (dictado Gustavo): limones 600 c/u, 7 por 3.000 (cualquier forma de pago).
   {id:"LIMON-7", nombre:"7 limones", precio:3000, precioLista:3000, ejemplo:false,
    componentes:[{nombre:"Limón", cant:7, codigos:["7301"]}]},
+  // 05/12 (dictado Gustavo): precios por pack cerrado SOLO para NAZARENA ANDINO (elegida como cliente de la factura) y SOLO en efectivo.
+  {id:"NA-GAS500", nombre:"Pack 12 gaseosas 500 (Nazarena Andino)", precio:21500, soloPagos:["Efectivo"], soloCliente:"NAZARENA ANDINO", ejemplo:false,
+   componentes:[{nombre:"Coca, Fanta o Sprite 500", cant:12, codigos:["3134","3135","3136","4473","4474","4476","4478","10975"]}]},
+  {id:"NA-BAGGIO200", nombre:"Pack 18 Baggio 200 (Nazarena Andino)", precio:10700, soloPagos:["Efectivo"], soloCliente:"NAZARENA ANDINO", ejemplo:false,
+   componentes:[{nombre:"Baggio 200", cant:18, codigos:["6518","6519","6520","6521","6523","6524","6525","6528","6529"]}]},
+  {id:"NA-BAGGIOFRESH", nombre:"Pack 18 Baggio Fresh multifruta 200 (Nazarena Andino)", precio:8600, soloPagos:["Efectivo"], soloCliente:"NAZARENA ANDINO", ejemplo:false,
+   componentes:[{nombre:"Baggio Fresh multifruta 200", cant:18, codigos:["6522"]}]},
 ];
 let combosAplicados = [];
 function aplicarCombos(){
@@ -650,6 +657,7 @@ function aplicarCombos(){
   COMBOS.forEach(cb=>{
     if (cb.noPagos && cb.noPagos.includes(pago)) return;
     if (cb.soloPagos && !cb.soloPagos.includes(pago)) return;
+    if (cb.soloCliente){ let fc=null; try{ fc=faCli; }catch(e){} if (!fc || norm(fc.razon||"").trim()!==norm(cb.soloCliente)) return; }
     const lineas = cb.componentes.map(c=>carrito.filter(l=>c.codigos.includes(l.p.cod)));
     const disp = (c,ls)=>ls.reduce((a,l)=>a+Math.floor(l.q-(l.comboU||0)),0);
     const n = Math.min(...cb.componentes.map((c,i)=>Math.floor(disp(c,lineas[i])/c.cant)));
