@@ -1045,9 +1045,11 @@ function render(flash){
   }
   const esA = comp==="Factura A", esB = comp==="Factura B";
   if (faCli && esA && faCli.cond!=="IVA Responsable Inscripto") faCli=null;
-  $("faBox").hidden = !(esA||esB);
+  const esR = comp==="Remito interno";   // 05/12: el remito también puede llevar cliente (precios de cliente, ej. Nazarena Andino)
+  $("faBox").hidden = !(esA||esB||esR);
   const bGrande = esB && t.total>=TOPE_ID_CF;
-  if (esA||esB) pintarFA(esA, bGrande);
+  if (esA||esB||esR) pintarFA(esA, bGrande);
+  if (esR){ $("faTit").textContent="Cliente del remito (opcional)"; const h=$("faSel").querySelector(".hint"); if(h) h.textContent="Sin cliente: el remito sale sin nombre."; }
   $("btnCobrar").disabled = !carrito.length || carrito.some(l=>(l.p.cod==="250"||l.p.cod==="RECARGA")&&!(l.p.precio>0)) || (esCC && (!cli || ec.bloq)) || (esA && !faCli) || (bGrande && !(faCli && (faCli.doc||faCli.cuit)));
   renderCC();
   const paga = +$("paga").value||0; $("vuelto").textContent = fmt(Math.max(0,paga-t.total));
@@ -1287,7 +1289,7 @@ function cobrar(){
     guardarCC();
   }
   const v = {nro:nro++, fecha:hoy(), hora:hora(), caja:$("caja").value, turno:$("turno").value, cajero:$("cajero").value.trim()||"Sin nombre",
-    pago: t.split ? t.split.map(x=>x.medio).join(" + ") : pago, pagos: t.split ? t.split.map(x=>({medio:x.medio, monto:Math.round(x.monto)})) : null, comp, total:Math.round(t.total), ajusteMotivo: t.ajuste ? $("adjMot").value : "", cliente: cliCC ? cliCC.nombre : "", clienteFA: (comp==="Factura A"||comp==="Factura B") && faCli ? {...faCli} : null,
+    pago: t.split ? t.split.map(x=>x.medio).join(" + ") : pago, pagos: t.split ? t.split.map(x=>({medio:x.medio, monto:Math.round(x.monto)})) : null, comp, total:Math.round(t.total), ajusteMotivo: t.ajuste ? $("adjMot").value : "", cliente: cliCC ? cliCC.nombre : (comp==="Remito interno" && faCli ? faCli.razon : ""), clienteFA: (comp==="Factura A"||comp==="Factura B") && faCli ? {...faCli} : null,
     items: carrito.map(l=>({cod:l.p.cod, desc:l.p.desc, q:l.q, importe:Math.round(calcLinea(l).neto), lista:Math.round(calcLinea(l).lista), ...(l.dto!=null?{dto:l.dto}:{})}))};
   ventas.push(v); guardar();
   $("ticket").innerHTML = `<h3>Venta #${v.nro}</h3><div style="color:var(--muted)">${v.fecha} ${v.hora} · ${v.caja} · ${v.cajero}</div><hr>`+
