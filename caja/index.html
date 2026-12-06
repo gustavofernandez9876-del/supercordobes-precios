@@ -2519,6 +2519,7 @@ confirmarCierre=function(){ const n=cierres.length; _confirmarCierrePP(); if(cie
   $("salas").addEventListener("click",e=>{ const b=e.target.closest("[data-sala]"); if(!b) return; const i=+b.dataset.sala; if(i===act) return;
     salas[act]=foto(); act=i; cargar(salas[i]); salas[i]=null; $("modal").hidden=true; render(); $("scan").focus(); aviso("Atendiendo Venta "+(i+1)); });
   const r0=render; render=function(...a){ const x=r0.apply(this,a); try{ pintar(); }catch(e){} return x; };
+  window.__otrasSalasVacias=()=>salas.every((f,i)=>i===act||!f||!f.carrito.length);
   pintar();
 })();
 // ===== Productos faltantes (compartido entre cajas por la nube) =====
@@ -5037,4 +5038,29 @@ imprimirTicket=function(v){
 <!-- Registro completo en la nube y carga de boletas/remitos (17/11/2026) -->
 <script src="registro.js"></script>
 <script src="boleta.js"></script>
+<script>
+// ===== Actualización automática (06/12/2026) =====
+// Al publicar, GitHub pone acá el número de versión y lo escribe en version.txt (.github/workflows/pages.yml).
+// Cada 2 minutos la caja mira version.txt: si se publicó una versión nueva, se recarga sola, pero SOLO cuando
+// no hay ninguna venta abierta (ni en espera), no hay ventana abierta y nadie tocó la caja en el último minuto.
+// Informa en la nube qué versión tiene cargada: estado/<caja>_<maq>/version.
+const VERSION_CAJA="__VERSION_CAJA__";
+(function(){
+  if (VERSION_CAJA.startsWith("__")) return;   // copia local o de prueba: no se actualiza sola
+  let nueva=null, ultimoUso=Date.now();
+  ["keydown","pointerdown","input"].forEach(ev=>document.addEventListener(ev,()=>{ ultimoUso=Date.now(); },true));
+  function informar(){ try{ fetch(FB(`estado/${cajaSlug()}_${MAQ}/version`),{method:"PUT",body:JSON.stringify({json:JSON.stringify({v:VERSION_CAJA,nueva}),t:Date.now(),maq:MAQ})}).catch(()=>{}); }catch(e){} }
+  function libre(){ try{ if (carrito.length) return false; }catch(e){ return false; }
+    try{ if (window.__otrasSalasVacias && !window.__otrasSalasVacias()) return false; }catch(e){ return false; }
+    if ([...document.querySelectorAll('.modal:not([hidden]):not(#loginModal)')].some(m=>m.offsetParent!==null||getComputedStyle(m).display!=='none')) return false;
+    return Date.now()-ultimoUso > 60000; }
+  async function mirar(){
+    let v=null; try{ const r=await fetch("version.txt?t="+Date.now(),{cache:"no-store"}); if(r.ok) v=(await r.text()).trim(); }catch(e){}
+    if (!v || !/^[0-9a-f]{7}$/.test(v) || v===VERSION_CAJA) return;
+    if (nueva!==v){ nueva=v; informar(); }
+    if (libre()) location.reload();
+  }
+  setTimeout(informar,8000); setTimeout(mirar,15000); setInterval(mirar,120000);
+})();
+</script>
 </body></html>

@@ -21,6 +21,10 @@ jobs:
       - uses: actions/configure-pages@v6
         with:
           enablement: true
+      - name: Marcar la version de la caja (se actualiza sola)
+        run: |
+          echo "${GITHUB_SHA::7}" > caja/version.txt
+          sed -i "s/__VERSION_CAJA__/${GITHUB_SHA::7}/" caja/index.html
       - uses: actions/upload-pages-artifact@v5
         with:
           path: .
