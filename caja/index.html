@@ -943,6 +943,7 @@ function agregarEtiqueta(e){
 // Etiqueta de balanza POR UNIDAD (25/11): la Cuora imprime el mismo código 2050100002044 para todo producto por unidad
 // (no trae PLU ni importe). La caja pregunta cuál es. Cuando se corrija el formato en Systel, esto deja de hacer falta.
 const BAL_UNIDAD=["0484", "0155", "0165", "2404", "2722", "2730", "3175", "9670", "10028", "10128", "10059", "10060", "8792", "7780", "341960", "8036", "7301", "341970", "342039", "342301", "342302", "342303", "342304", "342305", "342306", "342307", "342308", "342309", "342310", "342311", "342312", "342066", "342067", "0906", "341964", "341962", "341961", "342384", "342387", "342388", "342391", "342392", "342549"];
+let etiqUnidadTs=0;
 function elegirUnidad(){
   const box=$("sugg"); selS=-1; $("scan").value="";
   const lista=[...new Set(BAL_UNIDAD)].map(c=>porCod.get(c)).filter(p=>p&&!p.inactivo).sort((a,b)=>a.desc.localeCompare(b.desc));
@@ -952,7 +953,7 @@ function elegirUnidad(){
 }
 function agregar(texto){
   let t = texto.trim(), q = 1;
-  if (/^0?2050100002044$/.test(t)){ elegirUnidad(); return false; }
+  if (/^0?2050100002044$/.test(t)){ etiqUnidadTs=Date.now(); elegirUnidad(); return false; }
   { const tt=t; if (!porBarra.get(tt)) { const e=leerEtiqueta(tt); if (e) return agregarEtiqueta(e); } }
   const m = t.match(/^([\d.,]+)\s*\*\s*(.+)$/);
   if (m){ q = parseFloat(m[1].replace(",", ".")); t = m[2]; }
@@ -982,6 +983,16 @@ function agregar(texto){
   if (!p){ aviso("No encontré “"+t+"”. Probá con otra palabra o con el código."); return false; }
   if (p.inactivo){ aviso("“"+p.desc+"” está dado de baja. Reactivalo desde Productos."); return false; }
   if (!(q>0)) q = 1;
+  // 06/12: la Cuora a veces imprime el código "por unidad" (2050100002044) en productos POR PESO (chaucha fina PLU 18,
+  // 0,160 kg = $1.360 se cobró como 1 kg = $8.500). Si después de esa etiqueta eligen un producto por kg, se pide el importe.
+  if (etiqUnidadTs && Date.now()-etiqUnidadTs<180000 && ((p.fv&&!p.unidad)||p.kg) && p.precio>0){
+    etiqUnidadTs=0;
+    const r=prompt("“"+p.desc+"” se vende por kilo ("+fmt(p.precio)+"/kg).\nEscribí el IMPORTE $ que dice la etiqueta (ej. 1360):","");
+    const imp=parseFloat(String(r||"").replace(/\./g,"").replace(",","."));
+    if (!(imp>0)){ aviso("No se agregó: falta el importe de la etiqueta."); return false; }
+    const l={p,q:+(imp/p.precio).toFixed(3),fijo:imp,bal:true}; carrito.push(l); ultimo=p; render(p); return true;
+  }
+  etiqUnidadTs=0;
   const ex = carrito.find(l=>l.p===p && !l.bal);
   if (ex) ex.q = +(ex.q+q).toFixed(3); else carrito.push({p,q});
   ultimo = p; render(p); return true;
