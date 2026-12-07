@@ -1483,6 +1483,13 @@ async function resetClave(){ const n=$("lgUser").value; let ok=confiable();
   if(!ok){ const k=prompt("Borrar la clave de "+n+" para que la vuelva a crear.\nClave de Gustavo:"); if(k===null) return; ok = normClave(k) && (await huella(k))===AUTORIZADOS[0].hash; }
   if(!ok){ aviso("Clave de Gustavo incorrecta."); try{ registrarIntento("Borrar clave de "+n); }catch(e){} return; }
   delete CLAVES[n]; guardarClaves(); pintarLogin(); aviso("Listo: "+n+" va a elegir una clave nueva al entrar."); }
+// 07/12 (dictado Gustavo): caja cerrada = bloqueada. Sin cajero no se puede hacer nada: apenas se cierra el ticket del
+// cierre (o cualquier ventana) aparece la pantalla de clave y vuelve a aparecer hasta que un cajero entre.
+setInterval(()=>{ try{
+  if ($("cajero").value.trim() || !$("loginModal").hidden) return;
+  if ([...document.querySelectorAll('.modal:not([hidden]):not(#loginModal)')].some(m=>getComputedStyle(m).display!=='none')) return;
+  abrirLogin();
+}catch(e){} }, 1000);
 setTimeout(()=>{ let n=null; try{ n=sessionStorage.getItem("cajaCajero"); }catch(e){}
   if(n){ $("cajero").value=n; } else if(confiable()){ $("cajero").value="Gustavo"; } else abrirLogin();
   $("btnLogin").addEventListener("click", abrirLogin); $("cajero").addEventListener("click", abrirLogin);
