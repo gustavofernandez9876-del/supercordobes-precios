@@ -1277,6 +1277,7 @@ const hora = () => new Date().toLocaleTimeString("es-AR",{hour:"2-digit",minute:
 
 function cobrar(){
   if (!carrito.length) return;
+  if (!$("cajero").value.trim()){ aviso("Ingresá con tu clave antes de cobrar."); abrirLogin(); return; }
   aplicarCombos();
   const t = totalesPago();
   if (t.split && !(t.split[0].monto>0)) { aviso("Poné el monto del primer medio de pago."); return; }
@@ -1702,7 +1703,11 @@ function confirmarCierre(){
   const c={id, ts:finTs, ...(ciSolo?{hechoTs:+id.slice(1)}:{}), desde:ultimoCierreTs($("caja").value)||null, fecha:hoy(), hora:hora(), caja:$("caja").value, turno:tur, abrio, abrioPropio:true, quien, responsable:resp, fondo:r.fondo, ingresosFondos:fs.map(f=>({hora:f.hora,concepto:f.concepto,quien:f.quien,monto:f.monto})), movimientos:ciMovs.slice(),
     billetes, monedas:+$("ciMon").value||0, sistema:r.sis, declarado:r.dec, diferencia:r.dif, ventaCuentaCorriente:r.cc,
     otrosCajeros:otrosCajeros(vs,resp), comprobantes:vs.length, notasCredito:vs.filter(v=>v.nc).length, totalComprobantes:porComp(vs).total, porComp:porComp(vs), obs:$("ciObs").value.trim()};
+  const eraSolo=!!ciSolo;
   vs.forEach(v=>{ v.cierre=id; v.turno=tur; }); cs.forEach(x=>{ x.cierre=id; x.turno=tur; }); fs.forEach(f=>f.cierre=id); guardarFondos(); cierres.push(c); ciSolo=null; ciTodo=false;
+  // 07/12: al cerrar su turno el cajero queda afuera: la venta siguiente pide clave (antes la caja seguía a nombre del que cerró
+  // y lo que se vendía después quedaba como "X no cerró su caja": Matías 06/12 22:32 cerró y a las 00:17 salió una venta a su nombre).
+  if (!eraSolo){ $("cajero").value=""; try{ sessionStorage.removeItem("cajaCajero"); }catch(e){} }
   try{ turnoAuto(); }catch(e){}   // arranca el turno siguiente
   guardar(); try { localStorage.setItem("cajaCobrosCC",JSON.stringify(cobros)); localStorage.setItem("cajaCierres",JSON.stringify(cierres)); } catch(e) {}
   $("ciModal").hidden=true; $("ciObs").value="";
@@ -5049,7 +5054,7 @@ const VERSION_CAJA="__VERSION_CAJA__";
   if (VERSION_CAJA.startsWith("__")) return;   // copia local o de prueba: no se actualiza sola
   let nueva=null, ultimoUso=Date.now();
   ["keydown","pointerdown","input"].forEach(ev=>document.addEventListener(ev,()=>{ ultimoUso=Date.now(); },true));
-  function informar(){ try{ fetch(FB(`estado/${cajaSlug()}_${MAQ}/version`),{method:"PUT",body:JSON.stringify({json:JSON.stringify({v:VERSION_CAJA,nueva}),t:Date.now(),maq:MAQ})}).catch(()=>{}); }catch(e){} }
+  function informar(){ try{ const cs=slug($("caja").value||"caja")||"caja"; fetch(`${FB_URL}/${FB_K}/estado/${cs}_${MAQ}/version.json`,{method:"PUT",body:JSON.stringify({json:JSON.stringify({v:VERSION_CAJA,nueva}),t:Date.now(),maq:MAQ})}).catch(()=>{}); }catch(e){} }
   function libre(){ try{ if (carrito.length) return false; }catch(e){ return false; }
     try{ if (window.__otrasSalasVacias && !window.__otrasSalasVacias()) return false; }catch(e){ return false; }
     if ([...document.querySelectorAll('.modal:not([hidden]):not(#loginModal)')].some(m=>m.offsetParent!==null||getComputedStyle(m).display!=='none')) return false;
@@ -5058,7 +5063,9 @@ const VERSION_CAJA="__VERSION_CAJA__";
     let v=null; try{ const r=await fetch("version.txt?t="+Date.now(),{cache:"no-store"}); if(r.ok) v=(await r.text()).trim(); }catch(e){}
     if (!v || !/^[0-9a-f]{7}$/.test(v) || v===VERSION_CAJA) return;
     if (nueva!==v){ nueva=v; informar(); }
-    if (libre()) location.reload();
+    // Si GitHub todavía entrega la página vieja, no recargar en cadena: un intento cada 10 minutos.
+    let ult=0; try{ ult=+sessionStorage.getItem("cajaRecargaAuto")||0; }catch(e){}
+    if (libre() && Date.now()-ult>600000){ try{ sessionStorage.setItem("cajaRecargaAuto",Date.now()); }catch(e){} location.reload(); }
   }
   setTimeout(informar,8000); setTimeout(mirar,15000); setInterval(mirar,120000);
 })();
