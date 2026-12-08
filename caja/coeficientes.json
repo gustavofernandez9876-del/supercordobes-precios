@@ -658,7 +658,24 @@
   {
    "proveedor": "A.J. & J.A. Redolfi",
    "base": "TOTAL_RENGLON",
+   "nota": "Neto sin IVA ÷ (cobradas + bonificadas); sin flete ni percepciones (dictado 07/12)",
    "reglas": [
+    {
+     "items": [
+      "salsa",
+      "caldo",
+      "mayonesa",
+      "aderezo",
+      "chimichurri"
+     ],
+     "coef": 1.74
+    },
+    {
+     "items": [
+      "yerba"
+     ],
+     "coef": 1.61
+    },
     {
      "items": [
       "*"
