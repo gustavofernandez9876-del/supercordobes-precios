@@ -4969,6 +4969,7 @@ function faArcaUsar(p){ $("faRaz").value=p.nombre||""; $("faCuit").value=p.cuit|
   $("faArcaRes").innerHTML=`✓ Datos de ARCA cargados (CUIT ${p.cuit}${p.estado?" · clave "+p.estado:""}). Revisá la condición IVA y completá el celular.`; $("faCel").focus(); }
 $("faArca").addEventListener("click", async()=>{
   const n=$("faCuit").value.replace(/\D/g,""); if(n.length<7){ aviso("Escribí el CUIT (11 números) o el DNI."); return; }
+  if(n.length===11 && !cuitValido(n)){ $("faArcaRes").textContent="⚠ El CUIT "+fmtCuit(n)+" no existe (el último número no corresponde). Revisalo, o escribí solo el DNI (8 números) y tocá Buscar en ARCA."; $("faCuit").focus(); return; }
   $("faArcaRes").textContent="Buscando en ARCA…";
   try{ const j=await (await fetch(ARCA_URL+"/padron?doc="+n)).json();
     if(!j.ok){ $("faArcaRes").textContent=(j.error||"No se encontró")+". Cargá los datos a mano."; return; }
