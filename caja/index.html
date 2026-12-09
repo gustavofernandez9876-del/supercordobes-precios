@@ -1873,11 +1873,23 @@ function cuitValido(c){ c=String(c).replace(/\D/g,""); if (c.length!==11) return
 const TOPE_ID_CF = 10000000;
 let faModoA = true;
 fetch("clientes.json").then(r=>{ if(!r.ok) throw 0; return r.json(); }).then(rows=>{
-  const propios=CLIENTES_RI.filter(c=>c.nuevo);
+  const enLista=c=>rows.some(r=>(c.cuit&&r[2]===c.cuit)||(!c.cuit&&c.doc&&r[5]===c.doc));
+  const propios=CLIENTES_RI.filter(c=>c.nuevo && !enLista(c));
   CLIENTES_RI=rows.map(([cod,razon,cuit,cond,dom,doc,tel])=>({cod,razon,cuit,cond,dom,doc,tel:tel||""})).concat(propios);
   aplicarEditsCli();
   try{ buscarFA(); }catch(e){}
+  setTimeout(clientesDeOtrasCajas,3000);
 }).catch(()=>{ setTimeout(()=>location.reload(),30000); });
+// 09/12 (Gustavo): un cliente nuevo cargado en una caja (ej. CERUTTI JORGE RICARDO en Caja 1) no aparecía en la otra.
+// Cada caja ya sube sus clientes nuevos a la nube (estado/<caja>_<maq>/cajaClientesRI): acá se traen los de las otras.
+async function clientesDeOtrasCajas(){ try{
+  const r=await fetch(`${FB_URL}/${FB_K}/estado.json?shallow=true`,{cache:"no-store"}); if(!r.ok) return; const ks=Object.keys(await r.json()||{});
+  const yaEsta=c=>CLIENTES_RI.some(x=>(c.cuit&&String(x.cuit||"")===String(c.cuit))||(!c.cuit&&c.doc&&String(x.doc||"")===String(c.doc))||(!c.cuit&&!c.doc&&x.razon===c.razon));
+  let n=0;
+  for(const k of ks){ const j=await fbGet(`estado/${k}/cajaClientesRI`); if(!j||!j.json) continue; let l=[]; try{ l=JSON.parse(j.json); }catch(e){}
+    (l||[]).forEach(c=>{ if(c&&c.razon&&!yaEsta(c)){ CLIENTES_RI.push(Object.assign({},c,{nuevo:false,deOtraCaja:k})); n++; } }); }
+  if(n){ try{ buscarFA(); }catch(e){} }
+}catch(e){} }
 const idCli=c=>c.cuit?("CUIT "+fmtCuit(c.cuit)):c.doc?("DNI "+c.doc):"sin documento";
 function pintarFA(esA, bGrande){
   faModoA=esA;
