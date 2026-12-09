@@ -1489,7 +1489,23 @@ async function entrarCajero(){ const n=$("lgUser").value, k=$("lgPin").value; le
     CLAVES[n]=h; guardarClaves(); ok=true; aviso("Clave creada para "+n+"."); }
   else { ok = !!(normClave(k) && (await huella(k))===CLAVES[n]); }
   if(!ok){ $("lgPin").value=""; $("lgMsg").textContent="Clave incorrecta."; try{ registrarIntento("Ingreso a la caja como "+n); }catch(e){} return; }
-  $("cajero").value=n; try{ sessionStorage.setItem("cajaCajero",n); localStorage.setItem("cajaCajero",n); localStorage.removeItem("cajaBloqueada"); }catch(e){} $("loginModal").hidden=true; try{ renderTurno(); }catch(e){} }
+  $("cajero").value=n; try{ sessionStorage.setItem("cajaCajero",n); localStorage.setItem("cajaCajero",n); localStorage.setItem("cajaCajeroDesde",String(Date.now())); localStorage.removeItem("cajaBloqueada"); }catch(e){} $("loginModal").hidden=true; try{ renderTurno(); }catch(e){}
+  anotarIngreso(n,"clave"); }
+// 08/12 (Gustavo): queda anotado en la nube quién entra a cada caja y cuándo (ingresos/<día>/<id>).
+function anotarIngreso(n,como){ try{ const t=Date.now(), cs=slug($("caja").value||"caja")||"caja";
+  fetch(`${FB_URL}/${FB_K}/ingresos/${diaISO(new Date())}/${cs}-${MAQ}-${t}.json`,{method:"PUT",body:JSON.stringify({caja:$("caja").value,maq:MAQ,cajero:n,como,ts:t,hora:new Date().toLocaleTimeString("es-AR",{hour12:false})})}).catch(()=>{}); }catch(e){} }
+// 08/12 (Gustavo): una caja cerrada no puede seguir abierta en ningún lado. Si después de que este cajero entró se cerró la
+// caja (en esta ventana, en otra ventana de la misma compu o desde otro lado), la caja lo saca y pide clave.
+// Causa: Angela cerró Caja 2 el 08/12 13:04 y a las 20:57 salió una venta a su nombre con la caja abierta.
+function bloquearSiCerro(){ const n=$("cajero").value.trim(); if(!n) return;
+  let bloq=false, desde=0; try{ bloq=localStorage.getItem("cajaBloqueada")==="1"; desde=+localStorage.getItem("cajaCajeroDesde")||0; }catch(e){}
+  let cerro=bloq;
+  if(!cerro && desde){ const caja=$("caja").value; try{ cerro=cierres.concat(typeof CIERRES_NUBE!=="undefined"?CIERRES_NUBE:[]).some(c=>c && c.caja===caja && !c.hechoTs && (+String(c.id||"").replace(/\D/g,"")||+c.ts||0)>desde+2000); }catch(e){} }
+  if(!cerro) return;
+  $("cajero").value=""; try{ sessionStorage.removeItem("cajaCajero"); localStorage.removeItem("cajaCajero"); localStorage.removeItem("cajaCajeroDesde"); localStorage.setItem("cajaBloqueada","1"); }catch(e){}
+  try{ renderTurno(); }catch(e){} try{ aviso("La caja fue cerrada: para usarla, ingresá con tu clave."); }catch(e){}
+  if([...document.querySelectorAll('.modal:not([hidden]):not(#loginModal)')].every(m=>getComputedStyle(m).display==='none')) abrirLogin(); }
+window.addEventListener("storage", e=>{ if(e.key==="cajaBloqueada" || e.key==="cajaCierres") setTimeout(bloquearSiCerro,50); });
 async function resetClave(){ const n=$("lgUser").value; let ok=confiable();
   if(!ok){ const k=prompt("Borrar la clave de "+n+" para que la vuelva a crear.\nClave de Gustavo:"); if(k===null) return; ok = normClave(k) && (await huella(k))===AUTORIZADOS[0].hash; }
   if(!ok){ aviso("Clave de Gustavo incorrecta."); try{ registrarIntento("Borrar clave de "+n); }catch(e){} return; }
@@ -1497,6 +1513,7 @@ async function resetClave(){ const n=$("lgUser").value; let ok=confiable();
 // 07/12 (dictado Gustavo): caja cerrada = bloqueada. Sin cajero no se puede hacer nada: apenas se cierra el ticket del
 // cierre (o cualquier ventana) aparece la pantalla de clave y vuelve a aparecer hasta que un cajero entre.
 setInterval(()=>{ try{
+  bloquearSiCerro();
   if ($("cajero").value.trim() || !$("loginModal").hidden) return;
   if ([...document.querySelectorAll('.modal:not([hidden]):not(#loginModal)')].some(m=>getComputedStyle(m).display!=='none')) return;
   abrirLogin();
@@ -1504,7 +1521,9 @@ setInterval(()=>{ try{
 // 07/12 (dictado Gustavo): si se cierra la pantalla o se recarga y el cajero NO cerró su caja, vuelve abierta a su nombre
 // (queda guardado en la compu). Solo el cierre de caja la bloquea, y entonces pide clave aunque sea la notebook.
 setTimeout(()=>{ let n=null, bloq=false; try{ n=localStorage.getItem("cajaCajero")||sessionStorage.getItem("cajaCajero"); bloq=localStorage.getItem("cajaBloqueada")==="1"; }catch(e){}
-  if(bloq){ $("cajero").value=""; abrirLogin(); } else if(n){ $("cajero").value=n; } else if(confiable()){ $("cajero").value="Gustavo"; } else abrirLogin();
+  if(bloq){ $("cajero").value=""; abrirLogin(); }
+  else if(n||confiable()){ const quien=n||"Gustavo"; $("cajero").value=quien; try{ if(!localStorage.getItem("cajaCajeroDesde")) localStorage.setItem("cajaCajeroDesde",String(Date.now())); }catch(e){} setTimeout(()=>anotarIngreso(quien,"vuelve abierta al recargar"),5000); }
+  else abrirLogin();
   $("btnLogin").addEventListener("click", abrirLogin); $("cajero").addEventListener("click", abrirLogin);
   $("lgUser").addEventListener("change", pintarLogin); $("lgReset").addEventListener("click", resetClave);
   $("lgEntrar").addEventListener("click", entrarCajero);
@@ -1727,7 +1746,7 @@ function confirmarCierre(){
   vs.forEach(v=>{ v.cierre=id; v.turno=tur; }); cs.forEach(x=>{ x.cierre=id; x.turno=tur; }); fs.forEach(f=>f.cierre=id); guardarFondos(); cierres.push(c); ciSolo=null; ciTodo=false;
   // 07/12: al cerrar su turno el cajero queda afuera: la venta siguiente pide clave (antes la caja seguía a nombre del que cerró
   // y lo que se vendía después quedaba como "X no cerró su caja": Matías 06/12 22:32 cerró y a las 00:17 salió una venta a su nombre).
-  if (!eraSolo){ $("cajero").value=""; try{ sessionStorage.removeItem("cajaCajero"); localStorage.removeItem("cajaCajero"); localStorage.setItem("cajaBloqueada","1"); }catch(e){} }
+  if (!eraSolo){ $("cajero").value=""; try{ sessionStorage.removeItem("cajaCajero"); localStorage.removeItem("cajaCajero"); localStorage.removeItem("cajaCajeroDesde"); localStorage.setItem("cajaBloqueada","1"); }catch(e){} }
   try{ turnoAuto(); }catch(e){}   // arranca el turno siguiente
   guardar(); try { localStorage.setItem("cajaCobrosCC",JSON.stringify(cobros)); localStorage.setItem("cajaCierres",JSON.stringify(cierres)); } catch(e) {}
   $("ciModal").hidden=true; $("ciObs").value="";
