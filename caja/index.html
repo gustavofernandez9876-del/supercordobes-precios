@@ -5043,6 +5043,9 @@ function arcaAviso(){ const pend=ventas.filter(v=>v.arca&&v.arca.pendiente); con
   try{ if(NUBE) NUBE.doc("sync/arca_"+($("caja").value||"caja").replace(/\s+/g,"")).set({caja:$("caja").value, maq:MAQ, pendientes:n, desde:viejo||null, horas:hs, error:n?(pend[0].arca.error||""):"", t:Date.now()}).catch(()=>{}); }catch(e){} }
 setInterval(arcaAuto, 120000); setTimeout(arcaAuto, 15000);
 async function arcaPedir(v,imprimir){
+  // 09/12: una factura de $0 (ej. Caja 2 08/12 nº 2893: 4 productos con ENVASE que la dejó en cero) ARCA no la autoriza
+  // nunca (error 10018) y quedaba para siempre como "1 sin CAE". Se marca como venta sin factura y sale de la lista.
+  if(!(+v.total>0)){ v.arca={sinFactura:true, motivo:"Total $0: ARCA no autoriza comprobantes en cero"}; guardar(); if(imprimir) imprimirTicket(v); return false; }
   try{ const r=await fetch(ARCA_URL+"/cae",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(arcaPayload(v))}); const j=await r.json();
     if(j.ok){ v.arca=j.r; guardar(); aviso(`${v.comp} ${String(j.r.pv).padStart(5,"0")}-${String(j.r.nro).padStart(8,"0")} · CAE ${j.r.cae}`); if(imprimir) imprimirTicket(v); return true; }
     v.arca={pendiente:true, desde:(v.arca&&v.arca.desde)||v.ts||Date.now(), error:(j.r&&[...(j.r.errores||[]),...(j.r.obs||[])].join(" | "))||j.error||"rechazado"}; guardar(); if(!arcaSilencio) aviso("ARCA no autorizó: "+v.arca.error);
