@@ -749,7 +749,7 @@ guardar();
 // Cálculo de un renglón: oferta por cantidad, luego descuento por efectivo (FyV 20%, pack cerrado 10% que reemplaza al 5%, resto 5%).
 // Las unidades que ya entraron en una oferta por cantidad no suman además el descuento por efectivo.
 // Fiambre o queso al corte: rubro fiambres/quesos y se vende por balanza (PLU, "X KG" o código corto de balanza). Los envasados con código de barras no entran.
-// CLIENTES_20 (Gustavo 10/12): a estos clientes (elegidos en factura A/B o remito) verdura, fiambres y quesos al corte llevan 20% en efectivo O transferencia.
+// CLIENTES_20 (Gustavo 10/12): a estos clientes (elegidos en factura A/B o remito) verdura, fiambres y quesos al corte llevan 20% en efectivo, transferencia o QR.
 // Al resto: verdura 20% solo efectivo, fiambres/quesos 5% efectivo (como siempre).
 const CLIENTES_20 = ["LIZA DE DIOS"];   // cliente 0906, alta 10/12
 function clienteCon20(){ let fc=null; try{ fc=faCli; }catch(e){} if(!fc) return false; const r=norm(fc.razon||"").trim(); return CLIENTES_20.some(c=>norm(c)===r); }
@@ -782,9 +782,9 @@ function calcLinea(l){
     // Cigarrillos: NUNCA descuento. En efectivo precio de lista; con cualquier otro medio de pago, 10% de recargo.
     if (pago !== "Efectivo"){ desc = -bruto*0.10; motivo = "+10% recargo cigarrillos (no efectivo)"; }
   }
-  else if ((pago === "Efectivo" || pago === "Transferencia") && p.efe && !(pago === "Efectivo" && +p.precioEfe > 0 && +p.precioEfe < p.precio)
+  else if ((pago === "Efectivo" || pago === "Transferencia" || pago === "QR") && p.efe && !(pago === "Efectivo" && +p.precioEfe > 0 && +p.precioEfe < p.precio)
            && ((p.fv && !/OFERTA/i.test(p.desc||"")) || esFiambreCorte(p)) && clienteCon20()){
-    // 10/12 (Gustavo): clientes de CLIENTES_20 = 20% en verdura, fiambres y quesos al corte, en efectivo o transferencia.
+    // 10/12 (Gustavo): clientes de CLIENTES_20 = 20% en verdura, fiambres y quesos al corte, en efectivo, transferencia o QR.
     const libres = Math.max(0, q - ofertaUnid - cU);
     desc = libres*p.precio*DESC_FV; motivo = `20% ${pago.toLowerCase()} (cliente) ${p.fv?"FyV":/QUESO/i.test(p.rubro||"")?"quesos":"fiambres"}`;
   }
