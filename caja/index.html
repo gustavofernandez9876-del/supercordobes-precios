@@ -607,7 +607,7 @@ table.lt tbody tr:hover,table.lt tbody tr.sel{background:var(--soft)}
 <script src="nube.js"></script>
 <script>
 // Productos de EJEMPLO: se usan solo hasta que termina de cargar el catálogo real (productos.json).
-// fv = frutas y verduras (por kilo, 20% en efectivo) · pack = unidades del pack cerrado (10% en efectivo, reemplaza al 5%)
+// fv = frutas y verduras (por kilo, 20% en efectivo; si el nombre dice OFERTA, 5%) · pack = unidades del pack cerrado (10% en efectivo, reemplaza al 5%)
 // oferta = {cant, precio} oferta automática por cantidad · efe = admite descuento por efectivo
 let PRODUCTOS = [
   {cod:"7790895000997",plu:"",desc:"Coca-Cola 1,5 L",rubro:"Bebidas",precio:3600,efe:true,oferta:{cant:6,precio:19800}},
@@ -789,7 +789,8 @@ function calcLinea(l){
   }
   else if (pago === "Efectivo" && p.efe){
     const libres = Math.max(0, q - ofertaUnid - cU);
-    if (p.fv){ desc = libres*p.precio*DESC_FV; motivo="20% efectivo FyV"; }
+    if (p.fv && /OFERTA/i.test(p.desc||"")){ desc = libres*p.precio*DESC_EFE; motivo="5% efectivo (verdura en oferta)"; }  // papa/cebolla de oferta: solo 5% (Gustavo 09/12)
+    else if (p.fv){ desc = libres*p.precio*DESC_FV; motivo="20% efectivo FyV"; }
     else if (packRegla(p) && libres>0){
       const pr=packRegla(p), Q=carrito.filter(x=>x.fijo==null && packRegla(x.p) && packRegla(x.p).key===pr.key).reduce((a,x)=>a+(+x.q||0),0);
       const inPk=Math.floor(Q/pr.n)*pr.n, share=Q>0?libres*inPk/Q:0;
