@@ -607,7 +607,7 @@ table.lt tbody tr:hover,table.lt tbody tr.sel{background:var(--soft)}
 <script src="nube.js"></script>
 <script>
 // Productos de EJEMPLO: se usan solo hasta que termina de cargar el catálogo real (productos.json).
-// fv = frutas y verduras (por kilo, 20% en efectivo; si el nombre dice OFERTA, 5%) · pack = unidades del pack cerrado (10% en efectivo, reemplaza al 5%)
+// fv = frutas y verduras (por kilo, 20% en efectivo o transferencia; si el nombre dice OFERTA, 5% solo efectivo). Fiambres al corte: 20% igual (10/12) · pack = unidades del pack cerrado (10% en efectivo, reemplaza al 5%)
 // oferta = {cant, precio} oferta automática por cantidad · efe = admite descuento por efectivo
 let PRODUCTOS = [
   {cod:"7790895000997",plu:"",desc:"Coca-Cola 1,5 L",rubro:"Bebidas",precio:3600,efe:true,oferta:{cant:6,precio:19800}},
@@ -748,6 +748,10 @@ guardar();
 
 // Cálculo de un renglón: oferta por cantidad, luego descuento por efectivo (FyV 20%, pack cerrado 10% que reemplaza al 5%, resto 5%).
 // Las unidades que ya entraron en una oferta por cantidad no suman además el descuento por efectivo.
+// Fiambre al corte: rubro fiambres y se vende por balanza (PLU, "X KG" o código corto de balanza). Los envasados con código de barras quedan con el 5%.
+let _BAL_COD=null;
+function esFiambreCorte(p){ if(!p || !/FIAMBR/i.test(p.rubro||"")) return false; if(!_BAL_COD) _BAL_COD=new Set(Object.values(BAL_PLU));
+  return _BAL_COD.has(p.cod) || /X ?KG/i.test(p.desc||"") || /^(PLU)?\d{1,5}$/.test(p.bc||""); }
 function calcLinea(l){
   const {p,q} = l; const lista = (l.fijo!=null) ? l.fijo : q*p.precio;
   let bruto = lista, ofertaUnid = 0;
@@ -773,6 +777,12 @@ function calcLinea(l){
   if (p.cig || /cigarr|tabaco/i.test(p.rubro||"")){
     // Cigarrillos: NUNCA descuento. En efectivo precio de lista; con cualquier otro medio de pago, 10% de recargo.
     if (pago !== "Efectivo"){ desc = -bruto*0.10; motivo = "+10% recargo cigarrillos (no efectivo)"; }
+  }
+  else if ((pago === "Efectivo" || pago === "Transferencia") && p.efe && !(pago === "Efectivo" && +p.precioEfe > 0 && +p.precioEfe < p.precio)
+           && ((p.fv && !/OFERTA/i.test(p.desc||"")) || esFiambreCorte(p))){
+    // 10/12 (Gustavo): verdura y fiambres al corte = 20% pagando en efectivo o transferencia (ofertas de verdura: 5% solo efectivo, abajo).
+    const libres = Math.max(0, q - ofertaUnid - cU);
+    desc = libres*p.precio*DESC_FV; motivo = `20% ${pago.toLowerCase()} ${p.fv?"FyV":"fiambres"}`;
   }
   else if ((pago === "QR" || pago === "Transferencia") && p.efe && packRegla(p)){
     // Pack cerrado pagado con QR o transferencia: 5% solo sobre las unidades que completan el pack.
