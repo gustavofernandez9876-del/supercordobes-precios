@@ -751,7 +751,7 @@ guardar();
 // Fiambre o queso al corte: rubro fiambres/quesos y se vende por balanza (PLU, "X KG" o código corto de balanza). Los envasados con código de barras no entran.
 // CLIENTES_20 (Gustavo 10/12): a estos clientes (elegidos en factura A/B o remito) verdura, fiambres y quesos al corte llevan 20% en efectivo O transferencia.
 // Al resto: verdura 20% solo efectivo, fiambres/quesos 5% efectivo (como siempre).
-const CLIENTES_20 = [];
+const CLIENTES_20 = ["LIZA DE DIOS"];   // cliente 0906, alta 10/12
 function clienteCon20(){ let fc=null; try{ fc=faCli; }catch(e){} if(!fc) return false; const r=norm(fc.razon||"").trim(); return CLIENTES_20.some(c=>norm(c)===r); }
 let _BAL_COD=null;
 function esFiambreCorte(p){ if(!p || !/FIAMBR|QUESO/i.test(p.rubro||"")) return false; if(!_BAL_COD) _BAL_COD=new Set(Object.values(BAL_PLU));
