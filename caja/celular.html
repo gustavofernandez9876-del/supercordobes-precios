@@ -35,7 +35,7 @@ img.mini{width:72px;height:72px;object-fit:cover;border-radius:8px;margin:4px 4p
 <div id="aviso" class="mut"></div></header>
 <main>
 <section id="login" class="card">
-  <p>Solo Gustavo. Escribí tu clave.</p>
+  <p>Escribí tu clave. <span class="mut">(Gustavo, o Marcos con su clave de cajero: solo Recuento.)</span></p>
   <div class="row"><input id="pin" type="password" autocomplete="current-password" placeholder="Clave"><button class="pri" type="button" id="entrar">Entrar</button></div>
   <label class="mut" style="display:flex;gap:8px;align-items:center;margin-top:10px"><input id="recordar" type="checkbox" style="width:auto" checked> Recordar en este teléfono</label>
 </section>
@@ -92,7 +92,7 @@ img.mini{width:72px;height:72px;object-fit:cover;border-radius:8px;margin:4px 4p
     <div class="per" id="rFil" style="margin-top:8px"><button type="button" data-f="todos" aria-pressed="true">Todos</button><button type="button" data-f="dif" aria-pressed="false">Con diferencia</button><button type="button" data-f="pend" aria-pressed="false">Sin aplicar</button></div>
     <div id="rLista" class="mut">—</div>
     <p style="margin-top:10px"><button class="pri" type="button" id="rAplicar">Aplicar ajuste de stock</button></p>
-    <p class="mut">Aplicar deja el stock del sistema igual a lo contado (un movimiento "Recuento" en la nube, como un ajuste). Lo vendido después de contar se sigue descontando normal.</p>
+    <p class="mut" id="rAplicarNota">Aplicar deja el stock del sistema igual a lo contado (un movimiento "Recuento" en la nube, como un ajuste). Lo vendido después de contar se sigue descontando normal.</p>
   </div>
 </section>
 </main>
@@ -115,16 +115,38 @@ if (PRUEBA) $("aviso").innerHTML = '<b class="mal">MODO PRUEBA</b> (guarda en la
 
 // ---------- Clave ----------
 async function huella(s){ const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normClave(s))); return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join(""); }
+// Cajeros que pueden entrar con su clave de cajero (la misma de la caja, sync/cajeros). Solo ven Recuento y no aplican ajustes.
+const CEL_CAJEROS = ["Marcos"];
+let USR = "Gustavo";
+async function clavesCajeros(){ try{ const j = await fb("sync/cajeros"); return (j && j.json) ? JSON.parse(j.json) : {}; }catch(e){ return {}; } }
 async function entrar(){
   const t = $("pin").value; $("pin").value = "";
-  const ok = (await huella(t)) === HASH_GUSTAVO || (PRUEBA && normClave(t) === "prueba1234");
-  if (!ok){ toast("Clave incorrecta"); try{ await fb("dias/"+hoy()+"/alertas/cel-"+Date.now(), {method:"PUT", body:JSON.stringify({accion:"Clave incorrecta en la página del celular", ts:Date.now()})}); }catch(e){} return; }
-  if ($("recordar").checked){ try{ localStorage.setItem(CLAVE_LS, HASH_GUSTAVO); }catch(e){} }
-  adentro();
+  const h = await huella(t);
+  if (h === HASH_GUSTAVO || (PRUEBA && normClave(t) === "prueba1234")){
+    if ($("recordar").checked){ try{ localStorage.setItem(CLAVE_LS, HASH_GUSTAVO); }catch(e){} }
+    adentro("Gustavo"); return;
+  }
+  const cl = await clavesCajeros(), quien = CEL_CAJEROS.find(n => cl[n] && cl[n] === h);
+  if (quien){ if ($("recordar").checked){ try{ localStorage.setItem(CLAVE_LS, "cajero:" + quien + ":" + h); }catch(e){} } adentro(quien); return; }
+  toast("Clave incorrecta"); try{ await fb("dias/"+hoy()+"/alertas/cel-"+Date.now(), {method:"PUT", body:JSON.stringify({accion:"Clave incorrecta en la página del celular", ts:Date.now()})}); }catch(e){}
 }
 const CLAVE_LS = PRUEBA ? "celOkPrueba" : "celOk";
-function adentro(){ $("login").hidden = true; $("tabs").hidden = false; $("precios").hidden = false; cargar(); }
-try{ if (localStorage.getItem(CLAVE_LS) === HASH_GUSTAVO) adentro(); }catch(e){}
+function adentro(quien){
+  USR = quien || "Gustavo"; $("login").hidden = true; $("tabs").hidden = false;
+  if (USR !== "Gustavo"){
+    [...$("tabs").children].forEach(b => b.hidden = b.dataset.t !== "recuento");
+    $("tabs").querySelector('[data-t=recuento]').click();
+    $("rAplicar").hidden = true; $("rAplicarNota").textContent = "Hola " + USR + ". Contá y guardá: Gustavo revisa las diferencias y aplica el ajuste.";
+    $("aviso").textContent = "Entraste como " + USR + " (solo Recuento)";
+    cargar(); return;
+  }
+  $("precios").hidden = false; cargar();
+}
+(async () => { try{ const g = localStorage.getItem(CLAVE_LS) || "";
+  if (g === HASH_GUSTAVO){ adentro("Gustavo"); return; }
+  const m = g.match(/^cajero:([^:]+):([0-9a-f]{64})$/);
+  if (m && CEL_CAJEROS.includes(m[1])){ const cl = await clavesCajeros(); if (cl[m[1]] === m[2]) adentro(m[1]); else localStorage.removeItem(CLAVE_LS); }
+}catch(e){} })();
 $("entrar").addEventListener("click", entrar);
 $("pin").addEventListener("keydown", e => { if (e.key === "Enter") entrar(); });
 $("tabs").addEventListener("click", e => { const b = e.target.closest("[data-t]"); if(!b) return;
@@ -148,7 +170,7 @@ async function cargar(){
     const ya = new Set(P.map(p => p.cod));
     Object.entries(PROD).forEach(([cod, e]) => { const d = e && e.datos; if (!d || ya.has(cod) || !d.desc || d.inactivo) return;
       P.push({cod, bc:String(d.bc||""), desc:d.desc, rubro:d.rubro||"", marca:d.marca||"", precio:+d.precio||0, precioEfe:+d.precioEfe||0, cel:e, h:" "+norm(cod+" "+(d.bc||"")+" "+d.desc+" "+(d.marca||""))+" "}); });
-    $("aviso").innerHTML = (PRUEBA ? '<b class="mal">MODO PRUEBA</b> · ' : "") + P.length.toLocaleString("es-AR") + " productos";
+    $("aviso").innerHTML = (PRUEBA ? '<b class="mal">MODO PRUEBA</b> · ' : "") + P.length.toLocaleString("es-AR") + " productos" + (USR !== "Gustavo" ? " · entraste como " + esc(USR) + " (solo Recuento)" : "");
     ultimos();
   }catch(e){ $("aviso").textContent = "No se pudo cargar: " + e.message; }
 }
@@ -366,7 +388,7 @@ $("rSel").addEventListener("change", () => listarRecuentos($("rSel").value));
 $("rNuevo").addEventListener("click", async () => {
   const nombre = (prompt("Nombre del recuento (ej.: Bebidas, Góndola 3, Depósito, Todo el negocio)") || "").trim(); if (!nombre) return;
   const ts = Date.now(), id = "rec-" + ts;
-  try{ await fb("recuentos/"+id, {method:"PUT", body:JSON.stringify({id, nombre, ts, fecha:new Date().toLocaleString("es-AR"), usuario:"Gustavo"})}); await listarRecuentos(id); toast("Recuento \"" + nombre + "\" creado. Escaneá el primer producto."); }
+  try{ await fb("recuentos/"+id, {method:"PUT", body:JSON.stringify({id, nombre, ts, fecha:new Date().toLocaleString("es-AR"), usuario:USR})}); await listarRecuentos(id); toast("Recuento \"" + nombre + "\" creado. Escaneá el primer producto."); }
   catch(e){ toast("No se pudo crear: " + e.message); }
 });
 
@@ -415,7 +437,7 @@ async function guardarConteo(p, modo){
   const k = kcod(p.cod), ant = (REC.c||{})[k], ts = Date.now(), sis = stockSis(p.cod);
   const total = modo === "sumar" && ant ? (+ant.q||0) + q : q;
   const reg = {cod:p.cod, desc:p.desc, bc:p.bc||"", q:Math.round(total*1000)/1000, sistema:sis, dif:sis==null ? null : Math.round((total - sis)*1000)/1000,
-    ts, hora:new Date(ts).toLocaleString("es-AR"), aplicado:false, mov:"", partes:(modo === "sumar" && ant ? (ant.partes||[]) : []).concat([{q, ts}]).slice(-20)};
+    ts, hora:new Date(ts).toLocaleString("es-AR"), quien:USR, aplicado:false, mov:"", partes:(modo === "sumar" && ant ? (ant.partes||[]) : []).concat([{q, ts, quien:USR}]).slice(-20)};
   try{
     await fb("recuentos/"+REC.id+"/c/"+encodeURIComponent(k), {method:"PUT", body:JSON.stringify(reg)});
     REC.c = REC.c || {}; REC.c[k] = reg;
@@ -437,7 +459,7 @@ function fichaDesconocido(code){
   $("rNGuardar").addEventListener("click", async () => {
     const desc = $("rNDesc").value.trim(), q = +String($("rNCant").value).replace(",", ".");
     if (!desc){ toast("Escribí qué producto es"); return; }
-    const reg = {bc:code, desc, q:q||0, ts:Date.now(), hora:new Date().toLocaleString("es-AR")};
+    const reg = {bc:code, desc, q:q||0, ts:Date.now(), hora:new Date().toLocaleString("es-AR"), quien:USR};
     try{ await fb("recuentos/"+REC.id+"/nuevos/"+encodeURIComponent(kcod(code)), {method:"PUT", body:JSON.stringify(reg)});
       REC.nuevos = REC.nuevos || {}; REC.nuevos[kcod(code)] = reg; toast("Anotado para dar de alta"); cerrarFichaRec(); listarContados(); }
     catch(e){ toast("No se pudo guardar: " + e.message); }
@@ -449,7 +471,7 @@ function listarContados(){
   $("rResumen").textContent = REC ? `${l.length} productos · ${conDif.length} con diferencia · ${pend.length} sin aplicar` : "";
   const vis = RFIL === "dif" ? conDif : RFIL === "pend" ? pend : l;
   $("rLista").innerHTML = (nuevos.length ? `<div class="it"><b class="mal">Sin código en el sistema (${nuevos.length})</b>${nuevos.map(n => `<br>${esc(n.bc)} · ${esc(n.desc)} · <b>${qtxt(n.q)}</b>`).join("")}</div>` : "")
-    + vis.map(x => `<div class="it" data-cod="${esc(x.cod)}"><b>${esc(x.desc)}</b><br><span class="mut">cód. ${esc(x.cod)} · ${esc(x.hora||"")}</span><br>
+    + vis.map(x => `<div class="it" data-cod="${esc(x.cod)}"><b>${esc(x.desc)}</b><br><span class="mut">cód. ${esc(x.cod)} · ${esc(x.hora||"")}${x.quien && x.quien !== "Gustavo" ? " · " + esc(x.quien) : ""}</span><br>
       Contado <b>${qtxt(x.q)}</b> · sistema ${qtxt(x.sistema)} · ${x.dif==null ? '<span class="mut">sin dato</span>' : x.dif ? `<b class="mal">${x.dif>0?"+":""}${qtxt(x.dif)}</b>` : '<span class="ok">coincide</span>'}
       ${x.aplicado ? (x.dif ? ' · <span class="ok">✓ ajustado</span>' : "") : (x.dif ? ' · <span class="mut">sin aplicar</span>' : "")}</div>`).join("")
     || (REC ? '<span class="mut">Todavía no contaste nada en este recuento.</span>' : '<span class="mut">Creá un recuento con el botón Nuevo.</span>');
@@ -457,6 +479,7 @@ function listarContados(){
 $("rFil").addEventListener("click", e => { const b = e.target.closest("[data-f]"); if (!b) return; RFIL = b.dataset.f; [...$("rFil").children].forEach(x => x.setAttribute("aria-pressed", x===b)); listarContados(); });
 $("rLista").addEventListener("click", e => { const it = e.target.closest("[data-cod]"); if (!it) return; const p = P.find(p => p.cod === it.dataset.cod); if (p){ fichaRec(p); window.scrollTo({top:0, behavior:"smooth"}); } });
 $("rAplicar").addEventListener("click", async () => {
+  if (USR !== "Gustavo"){ toast("Solo Gustavo aplica el ajuste"); return; }
   if (!REC){ toast("No hay recuento elegido"); return; }
   const todos = Object.values(REC.c||{}).filter(x => !x.aplicado);
   if (todos.some(x => x.dif == null)){ toast("Hay productos sin el stock del sistema: esperá a que termine de calcular y volvé a contarlos"); return; }
