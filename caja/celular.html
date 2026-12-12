@@ -31,7 +31,7 @@ img.mini{width:72px;height:72px;object-fit:cover;border-radius:8px;margin:4px 4p
 </head>
 <body>
 <header><h1>Supercordobés · Celular</h1>
-<div class="tabs" id="tabs" hidden><button type="button" data-t="precios" aria-pressed="true">Precios</button><button type="button" data-t="boletas" aria-pressed="false">Boletas pendientes</button><button type="button" data-t="ventas" aria-pressed="false">Ventas</button></div>
+<div class="tabs" id="tabs" hidden><button type="button" data-t="precios" aria-pressed="true">Precios</button><button type="button" data-t="boletas" aria-pressed="false">Boletas pendientes</button><button type="button" data-t="ventas" aria-pressed="false">Ventas</button><button type="button" data-t="recuento" aria-pressed="false">Recuento</button></div>
 <div id="aviso" class="mut"></div></header>
 <main>
 <section id="login" class="card">
@@ -73,6 +73,28 @@ img.mini{width:72px;height:72px;object-fit:cover;border-radius:8px;margin:4px 4p
     <input id="vQ" placeholder="Número, producto, cajero, cliente u hora (ej. 3341, huevos, 18:3)" autocomplete="off">
     <div id="vLista"></div></div>
 </section>
+
+<section id="recuento" hidden>
+  <div class="card">
+    <div class="row"><select id="rSel" aria-label="Recuento"></select><button type="button" id="rNuevo">Nuevo</button></div>
+    <div id="rStkEst" class="mut" style="margin-top:6px"></div>
+  </div>
+  <div class="card">
+    <div class="row"><button class="pri" type="button" id="rCam" style="flex:1">📷 Escanear</button><button type="button" id="rCamFoto" title="Si la cámara en vivo no anda">Foto</button></div>
+    <input id="rFotoIn" type="file" accept="image/*" capture="environment" hidden>
+    <div id="rVideoBox" hidden style="margin-top:8px;position:relative"><video id="rVideo" playsinline muted style="width:100%;border-radius:10px;background:#000;max-height:260px;object-fit:cover"></video>
+      <button type="button" id="rCamOff" style="position:absolute;top:6px;right:6px">Cerrar</button></div>
+    <p style="margin:8px 0 0"><input id="rQ" placeholder="O escribí: nombre, código o código de barras" autocomplete="off"></p>
+    <div id="rRes" hidden></div>
+  </div>
+  <div id="rFicha" class="card" hidden></div>
+  <div class="card"><div class="row" style="justify-content:space-between"><b>Contados</b><span id="rResumen" class="mut"></span></div>
+    <div class="per" id="rFil" style="margin-top:8px"><button type="button" data-f="todos" aria-pressed="true">Todos</button><button type="button" data-f="dif" aria-pressed="false">Con diferencia</button><button type="button" data-f="pend" aria-pressed="false">Sin aplicar</button></div>
+    <div id="rLista" class="mut">—</div>
+    <p style="margin-top:10px"><button class="pri" type="button" id="rAplicar">Aplicar ajuste de stock</button></p>
+    <p class="mut">Aplicar deja el stock del sistema igual a lo contado (un movimiento "Recuento" en la nube, como un ajuste). Lo vendido después de contar se sigue descontando normal.</p>
+  </div>
+</section>
 </main>
 <div id="toast" hidden></div>
 <script>
@@ -107,8 +129,9 @@ $("entrar").addEventListener("click", entrar);
 $("pin").addEventListener("keydown", e => { if (e.key === "Enter") entrar(); });
 $("tabs").addEventListener("click", e => { const b = e.target.closest("[data-t]"); if(!b) return;
   [...$("tabs").children].forEach(x => x.setAttribute("aria-pressed", x===b));
-  ["precios","boletas","ventas"].forEach(s => $(s).hidden = b.dataset.t!==s);
-  if(b.dataset.t==="boletas") listarBoletas(); if(b.dataset.t==="ventas" && !VDIAS) cargarVentas(); });
+  ["precios","boletas","ventas","recuento"].forEach(s => $(s).hidden = b.dataset.t!==s);
+  if (b.dataset.t!=="recuento") camOff();
+  if(b.dataset.t==="boletas") listarBoletas(); if(b.dataset.t==="ventas" && !VDIAS) cargarVentas(); if(b.dataset.t==="recuento") abrirRecuento(); });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("cel-sw.js", {scope:"celular.html"}).catch(()=>{});
 
 // ---------- Precios ----------
@@ -119,7 +142,12 @@ async function cargar(){
     const rows = await (await fetch("productos.json", {cache:"no-store"})).json();
     PROD = (await fb("prod")) || {};
     P = rows.map(r => ({cod:r[0], bc:r[1], desc:r[2], rubro:r[3], marca:r[4], precio:r[5], h:" "+norm(r[0]+" "+r[1]+" "+r[2]+" "+(r[4]||""))+" "}));
-    P.forEach(p => { const e = PROD[p.cod]; if (e && e.datos){ if (e.datos.precio != null) p.precio = e.datos.precio; p.precioEfe = +e.datos.precioEfe || 0; p.cel = e; } });
+    P.forEach(p => { const e = PROD[p.cod]; if (e && e.datos){ if (e.datos.precio != null) p.precio = e.datos.precio; p.precioEfe = +e.datos.precioEfe || 0; p.cel = e;
+      if (e.datos.bc) p.bc = String(e.datos.bc); if (e.datos.desc) p.desc = e.datos.desc; p.h = " "+norm(p.cod+" "+p.bc+" "+p.desc+" "+(p.marca||""))+" "; } });
+    // Altas hechas en la nube que todavía no están en productos.json (ej. boletas cargadas hoy).
+    const ya = new Set(P.map(p => p.cod));
+    Object.entries(PROD).forEach(([cod, e]) => { const d = e && e.datos; if (!d || ya.has(cod) || !d.desc || d.inactivo) return;
+      P.push({cod, bc:String(d.bc||""), desc:d.desc, rubro:d.rubro||"", marca:d.marca||"", precio:+d.precio||0, precioEfe:+d.precioEfe||0, cel:e, h:" "+norm(cod+" "+(d.bc||"")+" "+d.desc+" "+(d.marca||""))+" "}); });
     $("aviso").innerHTML = (PRUEBA ? '<b class="mal">MODO PRUEBA</b> · ' : "") + P.length.toLocaleString("es-AR") + " productos";
     ultimos();
   }catch(e){ $("aviso").textContent = "No se pudo cargar: " + e.message; }
@@ -268,6 +296,210 @@ $("vPer").addEventListener("click", e => { const b = e.target.closest("[data-p]"
   [...$("vPer").children].forEach(x => x.setAttribute("aria-pressed", x===b)); cargarVentas(); });
 $("vDia").addEventListener("change", () => { if (!$("vDia").value) return; VPER = "fecha"; [...$("vPer").children].forEach(x => x.setAttribute("aria-pressed", false)); cargarVentas(); });
 $("vAct").addEventListener("click", cargarVentas);
+
+// ---------- Recuento de stock ----------
+// Stock del sistema = stock.json (base) + entradas/ajustes (dias/<d>/stock) − ventas (dias/<d>/ventas), igual que registro.js de la caja.
+const STOCK_EQUIV = {"342600":["342534",6]};   // mismo que registro.js
+const stkCod = (c,q) => { const e = STOCK_EQUIV[c]; return e ? [e[0], q*e[1]] : [c, q]; };
+const STK_LS = PRUEBA ? "celStkPrueba" : "celStk", REC_LS = PRUEBA ? "celRecPrueba" : "celRec";
+let STKBASE = null, STKPAS = null, STKHOY = {}, STKLISTO = false, STKCARGANDO = null, STKTIMER = null;
+function aggDia(agg, vs, ss){
+  const suma = (i, signo, abs) => { if (!i || !i.cod) return; const [c,q] = stkCod(i.cod, abs ? Math.abs(+i.q||0) : (+i.q||0)); agg[c] = (agg[c]||0) + signo*q; };
+  Object.values(vs||{}).forEach(v => { if (!v || !v.items) return;
+    if (v.nc){ if (v.devuelveStock) v.items.forEach(i => suma(i, 1, true)); return; }
+    v.items.forEach(i => suma(i, -1)); });
+  Object.values(ss||{}).forEach(s => { if (s && !s.anulado) (s.items||[]).forEach(i => suma(i, 1)); });
+}
+async function cuantos(p){ const r = await fetch(FB + "/" + p + ".json?shallow=true"); if (!r.ok) throw new Error("La nube respondió " + r.status); return Object.keys((await r.json())||{}).length; }
+async function refrescarHoy(){ const a = {}; aggDia(a, await fb("dias/"+hoy()+"/ventas"), await fb("dias/"+hoy()+"/stock")); STKHOY = a; }
+function cargarStock(){
+  if (STKCARGANDO) return STKCARGANDO;
+  STKCARGANDO = (async () => {
+    try{
+      $("rStkEst").textContent = "Calculando el stock del sistema…";
+      if (!STKBASE) STKBASE = await (await fetch("stock.json", {cache:"no-store"})).json();
+      const f = String(STKBASE.fecha||"28/10/2026").split("/"), base = f[2]+"-"+f[1].padStart(2,"0")+"-"+f[0].padStart(2,"0");
+      let cache = {}; try{ cache = JSON.parse(localStorage.getItem(STK_LS)||"{}"); }catch(e){}
+      if (cache.base !== base || !cache.dias) cache = {base, dias:{}};
+      const r = await fetch(FB + "/dias.json?shallow=true"); const dias = Object.keys((await r.json())||{}).sort();
+      const pasados = dias.filter(d => d >= base && d < hoy()), cola = pasados.slice(); let hechos = 0;
+      async function trab(){ while (cola.length){ const d = cola.shift();
+        const n = (await cuantos("dias/"+d+"/ventas")) + "/" + (await cuantos("dias/"+d+"/stock"));
+        if (!cache.dias[d] || cache.dias[d].n !== n){ const agg = {}; aggDia(agg, await fb("dias/"+d+"/ventas"), await fb("dias/"+d+"/stock")); cache.dias[d] = {n, agg}; }
+        hechos++; $("rStkEst").textContent = `Calculando el stock del sistema… ${hechos} de ${pasados.length} días`; } }
+      await Promise.all([0,1,2,3].map(trab));
+      Object.keys(cache.dias).forEach(d => { if (!pasados.includes(d)) delete cache.dias[d]; });
+      try{ localStorage.setItem(STK_LS, JSON.stringify(cache)); }catch(e){}
+      const agg = {}; Object.values(cache.dias).forEach(x => Object.entries(x.agg).forEach(([c,q]) => agg[c] = (agg[c]||0) + q));
+      STKPAS = agg; await refrescarHoy(); STKLISTO = true;
+      $("rStkEst").textContent = "Stock del sistema actualizado " + hora24(Date.now()) + " (se actualiza solo cada 2 min)";
+    }catch(e){ $("rStkEst").innerHTML = '<span class="mal">No se pudo calcular el stock del sistema: ' + esc(e.message) + '</span> · se puede contar igual'; }
+    finally{ STKCARGANDO = null; }
+  })();
+  return STKCARGANDO;
+}
+function stockSis(cod){
+  if (!STKLISTO) return null;
+  const n = c => (+STKBASE.s[c]||0) + (STKPAS[c]||0) + (STKHOY[c]||0);
+  const e = STOCK_EQUIV[cod]; if (e) return Math.floor(n(e[0]) / e[1]);
+  return Math.round(n(cod)*1000)/1000;
+}
+const qtxt = x => x == null ? "—" : (Math.round(x*1000)/1000).toLocaleString("es-AR");
+const kcod = c => String(c).replace(/[.#$\[\]\/]/g, "_");
+
+let RECS = {}, REC = null, RFIL = "todos";
+async function abrirRecuento(){
+  if (!STKLISTO) cargarStock();
+  if (!STKTIMER) STKTIMER = setInterval(async () => { if ($("recuento").hidden || !STKLISTO) return; try{ await refrescarHoy(); $("rStkEst").textContent = "Stock del sistema actualizado " + hora24(Date.now()) + " (se actualiza solo cada 2 min)"; }catch(e){} }, 120000);
+  await listarRecuentos();
+}
+async function listarRecuentos(elegir){
+  try{ RECS = (await fb("recuentos")) || {}; }catch(e){ toast("No se pudo leer la nube"); return; }
+  const l = Object.values(RECS).filter(r => r && r.id).sort((a,b) => b.ts - a.ts);
+  let sel = elegir || (()=>{ try{ return localStorage.getItem(REC_LS); }catch(e){ return null; } })();
+  if (!RECS[sel]) sel = l.length ? l[0].id : "";
+  $("rSel").innerHTML = l.map(r => `<option value="${esc(r.id)}">${esc(r.nombre)} · ${esc(r.fecha||"")} · ${Object.keys(r.c||{}).length} contados</option>`).join("") || '<option value="">Todavía no hay recuentos: tocá Nuevo</option>';
+  $("rSel").value = sel; REC = RECS[sel] || null; try{ if (sel) localStorage.setItem(REC_LS, sel); }catch(e){}
+  listarContados();
+}
+$("rSel").addEventListener("change", () => listarRecuentos($("rSel").value));
+$("rNuevo").addEventListener("click", async () => {
+  const nombre = (prompt("Nombre del recuento (ej.: Bebidas, Góndola 3, Depósito, Todo el negocio)") || "").trim(); if (!nombre) return;
+  const ts = Date.now(), id = "rec-" + ts;
+  try{ await fb("recuentos/"+id, {method:"PUT", body:JSON.stringify({id, nombre, ts, fecha:new Date().toLocaleString("es-AR"), usuario:"Gustavo"})}); await listarRecuentos(id); toast("Recuento \"" + nombre + "\" creado. Escaneá el primer producto."); }
+  catch(e){ toast("No se pudo crear: " + e.message); }
+});
+
+function porCodigo(c){
+  c = String(c||"").trim(); if (!c) return null;
+  const alt = [c, c.replace(/^0+/, ""), "0"+c];
+  for (const x of alt){ const p = P.find(p => p.bc && p.bc === x); if (p) return p; }
+  return P.find(p => p.cod === c) || null;
+}
+function encontrado(code){
+  const p = porCodigo(code);
+  try{ navigator.vibrate && navigator.vibrate(p ? 60 : [60,80,60]); }catch(e){}
+  $("rQ").value = ""; $("rRes").hidden = true;
+  if (p) fichaRec(p); else fichaDesconocido(code);
+}
+$("rQ").addEventListener("input", () => {
+  const raw = $("rQ").value.trim(), t = norm(raw).split(" ").filter(Boolean), box = $("rRes");
+  if (!t.length){ box.hidden = true; return; }
+  const hits = P.filter(p => t.every(w => p.h.includes(" "+w) || p.cod===w || p.bc===w)).slice(0, 25);
+  box.hidden = false;
+  box.innerHTML = hits.map(p => `<div class="it" data-cod="${esc(p.cod)}"><b>${esc(p.desc)}</b><br><span class="mut">cód. ${esc(p.cod)} · ${esc(p.bc||"sin código de barras")}</span></div>`).join("") || '<div class="mut">No encontré nada.</div>';
+});
+$("rQ").addEventListener("keydown", e => { if (e.key === "Enter"){ e.preventDefault(); const v = $("rQ").value.trim(); if (/^\d{6,14}$/.test(v)) encontrado(v); } });   // lectores bluetooth tipean y dan Enter
+$("rRes").addEventListener("click", e => { const it = e.target.closest("[data-cod]"); if (it){ $("rRes").hidden = true; $("rQ").value = ""; fichaRec(P.find(p => p.cod === it.dataset.cod)); } });
+
+function fichaRec(p){
+  if (!REC){ toast("Primero creá un recuento (botón Nuevo)"); return; }
+  const ya = (REC.c||{})[kcod(p.cod)], sis = stockSis(p.cod), f = $("rFicha"); f.hidden = false;
+  f.innerHTML = `<b>${esc(p.desc)}</b><div class="mut">cód. ${esc(p.cod)} · ${esc(p.bc||"sin código de barras")}</div>
+    <div class="gr" style="margin:8px 0"><span>Stock del sistema</span><span></span><span class="n"><b>${sis==null?'<span class="mut">calculando…</span>':qtxt(sis)}</b></span>
+    ${ya ? `<span>Ya contado en este recuento</span><span></span><span class="n"><b>${qtxt(ya.q)}</b></span>` : ""}</div>
+    <p><input id="rCant" type="number" inputmode="decimal" step="any" min="0" placeholder="${ya ? "Cantidad de este lugar (se suma)" : "Cantidad contada"}"></p>
+    <p class="row">${ya ? `<button class="pri" type="button" id="rSumar">Sumar</button><button type="button" id="rReemp">Corregir total</button>` : `<button class="pri" type="button" id="rSumar">Guardar</button>`}<button type="button" id="rCerrar">Cancelar</button></p>
+    ${ya ? '<p class="mut">Sumar: el mismo producto en otro lugar (depósito, otra góndola). Corregir total: reemplaza lo contado.</p>' : ""}`;
+  setTimeout(() => $("rCant").focus(), 50);
+  $("rCant").addEventListener("keydown", e => { if (e.key === "Enter") guardarConteo(p, ya ? "sumar" : "set"); });
+  $("rSumar").addEventListener("click", () => guardarConteo(p, ya ? "sumar" : "set"));
+  if (ya) $("rReemp").addEventListener("click", () => guardarConteo(p, "set"));
+  $("rCerrar").addEventListener("click", cerrarFichaRec);
+}
+function cerrarFichaRec(){ $("rFicha").hidden = true; LASTT = Date.now(); }
+async function guardarConteo(p, modo){
+  const v = String($("rCant").value).replace(",", "."); const q = +v;
+  if (v === "" || !(q >= 0)){ toast("Poné la cantidad (0 si no hay)"); return; }
+  if (STKLISTO){ try{ await refrescarHoy(); }catch(e){} }
+  const k = kcod(p.cod), ant = (REC.c||{})[k], ts = Date.now(), sis = stockSis(p.cod);
+  const total = modo === "sumar" && ant ? (+ant.q||0) + q : q;
+  const reg = {cod:p.cod, desc:p.desc, bc:p.bc||"", q:Math.round(total*1000)/1000, sistema:sis, dif:sis==null ? null : Math.round((total - sis)*1000)/1000,
+    ts, hora:new Date(ts).toLocaleString("es-AR"), aplicado:false, mov:"", partes:(modo === "sumar" && ant ? (ant.partes||[]) : []).concat([{q, ts}]).slice(-20)};
+  try{
+    await fb("recuentos/"+REC.id+"/c/"+encodeURIComponent(k), {method:"PUT", body:JSON.stringify(reg)});
+    REC.c = REC.c || {}; REC.c[k] = reg;
+    toast(`${p.desc}: ${qtxt(reg.q)}` + (reg.dif ? ` (sistema ${qtxt(sis)}, diferencia ${reg.dif>0?"+":""}${qtxt(reg.dif)})` : " ✓ coincide"));
+    cerrarFichaRec(); listarContados();
+  }catch(e){ toast("No se pudo guardar: " + e.message); }
+}
+function fichaDesconocido(code){
+  if (!REC){ toast("Primero creá un recuento (botón Nuevo)"); return; }
+  const f = $("rFicha"); f.hidden = false;
+  f.innerHTML = `<b class="mal">Código ${esc(code)}: no está en el sistema</b>
+    <p class="mut">Anotalo igual: queda en la lista para darlo de alta.</p>
+    <p><input id="rNDesc" placeholder="Qué producto es (ej. Termo camping 3 L Deses Plast)"></p>
+    <p><input id="rNCant" type="number" inputmode="decimal" step="any" min="0" placeholder="Cantidad contada"></p>
+    <p class="row"><button class="pri" type="button" id="rNGuardar">Guardar</button><button type="button" id="rNCerrar">Cancelar</button></p>
+    <p class="mut">Si es un producto que sí está pero con otro código, buscalo por nombre arriba y contalo ahí.</p>`;
+  setTimeout(() => $("rNDesc").focus(), 50);
+  $("rNCerrar").addEventListener("click", cerrarFichaRec);
+  $("rNGuardar").addEventListener("click", async () => {
+    const desc = $("rNDesc").value.trim(), q = +String($("rNCant").value).replace(",", ".");
+    if (!desc){ toast("Escribí qué producto es"); return; }
+    const reg = {bc:code, desc, q:q||0, ts:Date.now(), hora:new Date().toLocaleString("es-AR")};
+    try{ await fb("recuentos/"+REC.id+"/nuevos/"+encodeURIComponent(kcod(code)), {method:"PUT", body:JSON.stringify(reg)});
+      REC.nuevos = REC.nuevos || {}; REC.nuevos[kcod(code)] = reg; toast("Anotado para dar de alta"); cerrarFichaRec(); listarContados(); }
+    catch(e){ toast("No se pudo guardar: " + e.message); }
+  });
+}
+function listarContados(){
+  const l = Object.values((REC && REC.c) || {}).sort((a,b) => b.ts - a.ts), nuevos = Object.values((REC && REC.nuevos) || {});
+  const conDif = l.filter(x => x.dif), pend = l.filter(x => !x.aplicado);
+  $("rResumen").textContent = REC ? `${l.length} productos · ${conDif.length} con diferencia · ${pend.length} sin aplicar` : "";
+  const vis = RFIL === "dif" ? conDif : RFIL === "pend" ? pend : l;
+  $("rLista").innerHTML = (nuevos.length ? `<div class="it"><b class="mal">Sin código en el sistema (${nuevos.length})</b>${nuevos.map(n => `<br>${esc(n.bc)} · ${esc(n.desc)} · <b>${qtxt(n.q)}</b>`).join("")}</div>` : "")
+    + vis.map(x => `<div class="it" data-cod="${esc(x.cod)}"><b>${esc(x.desc)}</b><br><span class="mut">cód. ${esc(x.cod)} · ${esc(x.hora||"")}</span><br>
+      Contado <b>${qtxt(x.q)}</b> · sistema ${qtxt(x.sistema)} · ${x.dif==null ? '<span class="mut">sin dato</span>' : x.dif ? `<b class="mal">${x.dif>0?"+":""}${qtxt(x.dif)}</b>` : '<span class="ok">coincide</span>'}
+      ${x.aplicado ? (x.dif ? ' · <span class="ok">✓ ajustado</span>' : "") : (x.dif ? ' · <span class="mut">sin aplicar</span>' : "")}</div>`).join("")
+    || (REC ? '<span class="mut">Todavía no contaste nada en este recuento.</span>' : '<span class="mut">Creá un recuento con el botón Nuevo.</span>');
+}
+$("rFil").addEventListener("click", e => { const b = e.target.closest("[data-f]"); if (!b) return; RFIL = b.dataset.f; [...$("rFil").children].forEach(x => x.setAttribute("aria-pressed", x===b)); listarContados(); });
+$("rLista").addEventListener("click", e => { const it = e.target.closest("[data-cod]"); if (!it) return; const p = P.find(p => p.cod === it.dataset.cod); if (p){ fichaRec(p); window.scrollTo({top:0, behavior:"smooth"}); } });
+$("rAplicar").addEventListener("click", async () => {
+  if (!REC){ toast("No hay recuento elegido"); return; }
+  const todos = Object.values(REC.c||{}).filter(x => !x.aplicado);
+  if (todos.some(x => x.dif == null)){ toast("Hay productos sin el stock del sistema: esperá a que termine de calcular y volvé a contarlos"); return; }
+  const l = todos.filter(x => x.dif);
+  if (!todos.length){ toast("No hay nada sin aplicar"); return; }
+  const mas = l.filter(x => x.dif > 0).reduce((s,x) => s + x.dif, 0), menos = l.filter(x => x.dif < 0).reduce((s,x) => s + x.dif, 0);
+  if (!confirm(`Recuento "${REC.nombre}"\n${todos.length} producto(s) contados sin aplicar, ${l.length} con diferencia\n(sobran ${qtxt(mas)} · faltan ${qtxt(-menos)} unidades).\n\n¿Aplicar? El stock del sistema queda igual a lo contado.`)) return;
+  const ts = Date.now(), id = "cel-stk-recuento-" + ts;
+  try{
+    if (l.length) await fb("dias/"+hoy()+"/stock/"+id, {method:"PUT", body:JSON.stringify({id, dia:hoy(), ts, caja:"Celular", maq:"celular", tipo:"ajuste", motivo:"Recuento",
+      detalle:`Recuento "${REC.nombre}" desde el celular`, usuario:"Gustavo", recuento:REC.id, items:l.map(x => ({cod:x.cod, desc:x.desc, q:x.dif, contado:x.q, sistema:x.sistema}))})});
+    const upd = {}; todos.forEach(x => { const k = kcod(x.cod); upd["c/"+k+"/aplicado"] = true; upd["c/"+k+"/mov"] = x.dif ? id : ""; x.aplicado = true; x.mov = x.dif ? id : ""; });
+    await fb("recuentos/"+REC.id, {method:"PATCH", body:JSON.stringify(upd)});
+    try{ await refrescarHoy(); }catch(e){}
+    toast(l.length ? `Ajuste aplicado: ${l.length} producto(s). Las cajas lo ven en unos minutos.` : "Todo coincidía: marcado como revisado.");
+    listarContados();
+  }catch(e){ toast("No se pudo aplicar: " + e.message); }
+});
+
+// Cámara: lee códigos de barras en vivo (Chrome de Android). Sin eso: Foto, lector bluetooth o tipear.
+let CAM = null, DET = null, LASTCODE = "", LASTT = 0;
+function detector(){ if (!("BarcodeDetector" in window)) return null; return DET = DET || new BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e","code_128","code_39","itf"]}); }
+async function camOn(){
+  if (!detector()){ toast("Este teléfono no lee códigos con la cámara: escribí el código o buscá por nombre"); return; }
+  try{ CAM = await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}, audio:false}); }
+  catch(e){ toast("No pude abrir la cámara: " + e.message); return; }
+  $("rVideo").srcObject = CAM; await $("rVideo").play().catch(()=>{}); $("rVideoBox").hidden = false; $("rCam").textContent = "📷 Escaneando…"; buscarCodigo();
+}
+async function buscarCodigo(){
+  if (!CAM) return;
+  if ($("rFicha").hidden && $("rVideo").readyState >= 2){
+    try{ const r = await DET.detect($("rVideo")); const c = r.length && r[0].rawValue;
+      if (c && (c !== LASTCODE || Date.now() - LASTT > 4000) && Date.now() - LASTT > 1500){ LASTCODE = c; LASTT = Date.now(); encontrado(c); } }catch(e){}
+  }
+  setTimeout(buscarCodigo, 200);
+}
+function camOff(){ if (CAM){ CAM.getTracks().forEach(t => t.stop()); CAM = null; } $("rVideoBox").hidden = true; $("rCam").textContent = "📷 Escanear"; }
+$("rCam").addEventListener("click", () => CAM ? camOff() : camOn());
+$("rCamOff").addEventListener("click", camOff);
+$("rCamFoto").addEventListener("click", () => { if (!detector()){ toast("Este teléfono no lee códigos en fotos: escribí el código"); return; } $("rFotoIn").click(); });
+$("rFotoIn").addEventListener("change", async e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  try{ const r = await detector().detect(await createImageBitmap(f)); if (r.length) encontrado(r[0].rawValue); else toast("No encontré un código de barras en la foto"); }catch(err){ toast("No pude leer la foto"); } });
+document.addEventListener("visibilitychange", () => { if (document.hidden) camOff(); });
 </script>
 </body>
 </html>
