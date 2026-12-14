@@ -354,6 +354,7 @@ function cargarStock(){
       try{ localStorage.setItem(STK_LS, JSON.stringify(cache)); }catch(e){}
       const agg = {}; Object.values(cache.dias).forEach(x => Object.entries(x.agg).forEach(([c,q]) => agg[c] = (agg[c]||0) + q));
       STKPAS = agg; await refrescarHoy(); STKLISTO = true;
+      completarSinDato();
       $("rStkEst").textContent = "Stock del sistema actualizado " + hora24(Date.now()) + " (se actualiza solo cada 2 min)";
     }catch(e){ $("rStkEst").innerHTML = '<span class="mal">No se pudo calcular el stock del sistema: ' + esc(e.message) + '</span> · se puede contar igual'; }
     finally{ STKCARGANDO = null; }
@@ -365,6 +366,17 @@ function stockSis(cod){
   const n = c => (+STKBASE.s[c]||0) + (STKPAS[c]||0) + (STKHOY[c]||0);
   const e = STOCK_EQUIV[cod]; if (e) return Math.floor(n(e[0]) / e[1]);
   return Math.round(n(cod)*1000)/1000;
+}
+// 14/12: lo contado antes de que termine el cálculo quedaba "sin dato" y no se podía aplicar. Cuando el stock está listo,
+// se completa solo (sistema = stock al completar; queda marcado sistemaTarde).
+async function completarSinDato(){
+  if (!STKLISTO || !REC || !REC.c) return 0;
+  const upd = {}; let n = 0;
+  Object.entries(REC.c).forEach(([k,x]) => { if (x.aplicado || x.dif != null) return; const sis = stockSis(x.cod); if (sis == null) return;
+    x.sistema = sis; x.dif = Math.round(((+x.q||0) - sis)*1000)/1000; x.sistemaTarde = true;
+    upd["c/"+k+"/sistema"] = sis; upd["c/"+k+"/dif"] = x.dif; upd["c/"+k+"/sistemaTarde"] = true; n++; });
+  if (n){ try{ await fb("recuentos/"+REC.id, {method:"PATCH", body:JSON.stringify(upd)}); }catch(e){} listarContados(); }
+  return n;
 }
 const qtxt = x => x == null ? "—" : (Math.round(x*1000)/1000).toLocaleString("es-AR");
 const kcod = c => String(c).replace(/[.#$\[\]\/]/g, "_");
@@ -382,7 +394,7 @@ async function listarRecuentos(elegir){
   if (!RECS[sel]) sel = l.length ? l[0].id : "";
   $("rSel").innerHTML = l.map(r => `<option value="${esc(r.id)}">${esc(r.nombre)} · ${esc(r.fecha||"")} · ${Object.keys(r.c||{}).length} contados</option>`).join("") || '<option value="">Todavía no hay recuentos: tocá Nuevo</option>';
   $("rSel").value = sel; REC = RECS[sel] || null; try{ if (sel) localStorage.setItem(REC_LS, sel); }catch(e){}
-  listarContados();
+  listarContados(); completarSinDato();
 }
 $("rSel").addEventListener("change", () => listarRecuentos($("rSel").value));
 $("rNuevo").addEventListener("click", async () => {
@@ -482,7 +494,9 @@ $("rAplicar").addEventListener("click", async () => {
   if (USR !== "Gustavo"){ toast("Solo Gustavo aplica el ajuste"); return; }
   if (!REC){ toast("No hay recuento elegido"); return; }
   const todos = Object.values(REC.c||{}).filter(x => !x.aplicado);
-  if (todos.some(x => x.dif == null)){ toast("Hay productos sin el stock del sistema: esperá a que termine de calcular y volvé a contarlos"); return; }
+  if (todos.some(x => x.dif == null)){
+    if (!STKLISTO){ toast("Todavía se está calculando el stock del sistema. Cuando termine, lo contado se completa solo: tocá Aplicar de nuevo."); cargarStock(); return; }
+    await completarSinDato(); }
   const l = todos.filter(x => x.dif);
   if (!todos.length){ toast("No hay nada sin aplicar"); return; }
   const mas = l.filter(x => x.dif > 0).reduce((s,x) => s + x.dif, 0), menos = l.filter(x => x.dif < 0).reduce((s,x) => s + x.dif, 0);
