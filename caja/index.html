@@ -1733,6 +1733,19 @@ async function traerTurnoNube(){
   return n;
 }
 setTimeout(()=>{ traerTurnoNube().then(()=>{ try{ turnoAuto(); render(); }catch(e){} }).catch(()=>{}); }, 15000);
+// 15/12: CORRECCIONES DESDE LA NUBE. Cada caja sube cada 30 s lo que tiene guardado en la compu y pisa lo que se corrija solo en la nube.
+// Por eso las correcciones (de Gustavo, vía Claude) van en correcciones/{ventas,cierres}/<id> = campos a cambiar, y borrarVentas/<id>=true:
+// la caja las aplica a SU copia (y de ahí suben solas). Se repite cada 5 minutos; es inofensivo aplicarlas dos veces.
+async function aplicarCorrecciones(){ try{
+  const c=await fbGet("correcciones"); if(!c) return; let cv=false, cc=false;
+  const igual=(o,p)=>Object.keys(p).every(k=>JSON.stringify(o[k])===JSON.stringify(p[k]));
+  const bor=c.borrarVentas||{}; for(let i=ventas.length-1;i>=0;i--){ const v=ventas[i]; if(v&&v.id&&bor[v.id]){ ventas.splice(i,1); cv=true; } }
+  ventas.forEach(v=>{ const p=v&&v.id&&c.ventas&&c.ventas[v.id]; if(p&&!igual(v,p)){ Object.assign(v,p); cv=true; } });
+  cierres.forEach(x=>{ const p=x&&x.id&&c.cierres&&c.cierres[x.id]; if(p&&!igual(x,p)){ Object.assign(x,p); cc=true; } });
+  if(cv) guardar(); if(cc){ try{ localStorage.setItem("cajaCierres",JSON.stringify(cierres)); }catch(e){} }
+  if(cv||cc){ try{ turnoAuto(); render(); }catch(e){} try{ subirFB(); }catch(e){} }
+}catch(e){} }
+setTimeout(aplicarCorrecciones, 6000); setInterval(aplicarCorrecciones, 300000);
 function sistemaCaja(vs0,cs0){
   const vs=vs0||abiertas(), cs=cs0||cobrosAb(), s={};
   const MS=["Efectivo",...MEDIOS_DECL,"Cuenta corriente"], nz=x=>String(x||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
