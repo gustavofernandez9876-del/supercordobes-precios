@@ -728,7 +728,10 @@ let pago = "Efectivo", comp = "Factura B", ultimo = null, nro = 1;
 // Arranque real del sistema (08/11/2026): borra una sola vez, en cada máquina, las ventas, cobros y cierres de práctica.
 try{ if(localStorage.getItem("cajaInicio")!=="2026-11-08"){ ["cajaVentas","cajaCobrosCC","cajaCierres","cajaPend"].forEach(k=>localStorage.removeItem(k)); localStorage.setItem("cajaInicio","2026-11-08"); } }catch(e){}
 let ventas = [];
-try { ventas = JSON.parse(localStorage.getItem("cajaVentas")||"[]"); nro = Math.max((ventas.at(-1)?.nro||0)+1, ventas.reduce((m,v)=>Math.max(m,+(v&&v.nro)||0),0)+1, +localStorage.getItem("cajaNro")||0); } catch(e) {}
+// 15/12: ventas de una prueba de Claude que se grabaron por error en la nube real (cajero "Prueba", Caja 1, 12:55): se descartan
+// en cada compu que las haya bajado (si no, la caja cree que otro cajero abrió encima del turno de Gustavo).
+const VENTAS_BORRADAS = new Set(["caja1-vj38jo-1797350142865-0ia","caja1-cumcg4-1797350189694-nrz","caja1-v4rour-1797350271806-23j"]);
+try { ventas = JSON.parse(localStorage.getItem("cajaVentas")||"[]").filter(v=>!(v && VENTAS_BORRADAS.has(v.id))); nro = Math.max((ventas.at(-1)?.nro||0)+1, ventas.reduce((m,v)=>Math.max(m,+(v&&v.nro)||0),0)+1, +localStorage.getItem("cajaNro")||0); } catch(e) {}
 // Memoria de la compu (Gustavo 23/11): el navegador guarda ~5 MB. En Caja 1 se llenó el 21/11 con todas las ventas desde el
 // 08/11 y la caja dejó de guardar SIN AVISAR: al recargar volvía atrás (números repetidos, cierres que tomaban el turno anterior
 // y dejaban afuera ventas). Todo está en Firebase: acá quedan los últimos días + lo que falta cerrar o mandar a ARCA.
@@ -1723,7 +1726,7 @@ async function traerTurnoNube(){
   for (const [tipo,arr] of [["ventas",ventas],["cobros",cobros]]){
     const ids=new Set(arr.map(o=>o&&o.id));
     for (const d of dias){ const x=await fbGet(`dias/${d}/${tipo}`); if (!x) continue;
-      Object.values(x).forEach(o=>{ if (o && o.id && o.caja===caja && !o.cierre && !ids.has(o.id)){ ids.add(o.id); Array.prototype.push.call(arr,o); if(tipo==="ventas") n++; } }); }
+      Object.values(x).forEach(o=>{ if (o && o.id && o.caja===caja && !o.cierre && !ids.has(o.id) && !VENTAS_BORRADAS.has(o.id)){ ids.add(o.id); Array.prototype.push.call(arr,o); if(tipo==="ventas") n++; } }); }
   }
   if (n){ ventas.sort((a,b)=>(a.ts||0)-(b.ts||0)); guardar(); }
   try { localStorage.setItem("cajaCobrosCC",JSON.stringify(cobros)); } catch(e) {}
@@ -2314,7 +2317,7 @@ async function subir(){ if(!NUBE||subiendo||!PEND.length) { pintarNube(); return
   catch(e){ nubeOK=false; } subiendo=false; pintarNube(); }
 setInterval(subir, 20000); window.addEventListener("online", subir);
 // Nube propia (Firebase de Gustavo): funciona en cualquier versión de la caja, también en GitHub.
-const FB_URL="https://supercordobes-322f9-default-rtdb.firebaseio.com", FB_K="sc_b7Kq29xLmZ";
+const FB_URL="https://supercordobes-322f9-default-rtdb.firebaseio.com", FB_K=(/[?&]prueba\b/.test(location.search) ? "prueba_sc" : "sc_b7Kq29xLmZ");   // 15/12: ?prueba no graba en la nube real
 const dmy2iso=f=>{ const m=String(f||"").match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); return m? m[3]+"-"+m[2].padStart(2,"0")+"-"+m[1].padStart(2,"0") : null; };
 let fbBusy=false;
 async function subirFB(){ if(fbBusy||!navigator.onLine) return; fbBusy=true;
