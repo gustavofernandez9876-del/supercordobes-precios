@@ -1378,7 +1378,7 @@ function imprimirTicket(v){
 }
 try{ $("chkImp").checked = localStorage.getItem("cajaImp")==="1"; }catch(e){}
 $("chkImp").addEventListener("change",()=>{ try{ localStorage.setItem("cajaImp",$("chkImp").checked?"1":"0"); }catch(e){} });
-function nueva(){ carrito=[]; ultimo=null; $("adjPct").value=0; $("adjMot").value=""; $("paga").value=""; pago="Efectivo"; comp="Factura B"; ccSel=""; faCli=null; $("faBus").value=""; $("modal").hidden=true; render(); $("scan").focus(); }
+function nueva(){ carrito=[]; ultimo=null; $("adjPct").value=0; $("adjMot").value=""; $("paga").value=""; $("spOn").checked=false; $("spM1").value=""; pago="Efectivo"; comp="Factura B"; ccSel=""; faCli=null; $("faBus").value=""; $("modal").hidden=true; render(); $("scan").focus(); }
 
 let tt; function aviso(m){ const el=$("toast"); el.textContent=m; el.hidden=false; clearTimeout(tt); tt=setTimeout(()=>el.hidden=true,2600); }
 
@@ -1469,6 +1469,16 @@ $("tbody").addEventListener("change", e=>{ if (e.target.dataset.dto!==undefined)
   if (e.target.dataset.i!==undefined){ const l=carrito[e.target.dataset.i]; const q=parseFloat(e.target.value.replace(",", ".")); if (q>0){ l.q=q; ultimo=l.p; } else carrito.splice(e.target.dataset.i,1); render(); }});
 $("pagos").addEventListener("click", e=>{ const b=e.target.closest("[data-pago]"); if (b){ pago=b.dataset.pago; render(); }});
 ["spOn","spMed2"].forEach(id=>$(id).addEventListener("change", ()=>render())); $("spM1").addEventListener("input", ()=>render());
+// 15/12 (Caja 2, Angela): con el cursor en un casillero de monto (pago dividido o "paga con") el lector escribía el código de barras como plata
+// y no entraba el producto. Si llegan 8 o más dígitos (ningún monto real), se devuelve el monto anterior y el código va al buscador.
+["spM1","paga"].forEach(id=>{ const el=$(id); if(!el) return; let antes="", tUlt=0;
+  el.addEventListener("keydown", e=>{ const now=Date.now();
+    if (/^\d$/.test(e.key)){ if (now-tUlt>80) antes=String(el.value||""); tUlt=now; return; }   // tecla lenta = empieza una ráfaga nueva
+    if (e.key!=="Enter") return; const v=String(el.value||"");
+    if (now-tUlt>200 || !v.startsWith(antes) || v.length-antes.length<8) return;                  // tipeado a mano: Enter normal
+    e.preventDefault(); e.stopPropagation(); const cod=v.slice(antes.length); el.value=antes; render();
+    const sc=$("scan"); sc.value=cod; sc.focus(); sc.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true})); }, true);
+});
 $("comps").addEventListener("click", e=>{ const b=e.target.closest("[data-comp]"); if (b){ comp=b.dataset.comp; render(); }});
 [["cfgEfe",v=>DESC_EFE=v],["cfgFv",v=>DESC_FV=v],["cfgPack",v=>DESC_PACK=v]].forEach(([id,set])=>$(id).addEventListener("input", e=>{ const n=parseFloat(e.target.value); if (n>=0 && n<=100){ set(n/100); render(); } }));
 ["adjPct","adjTipo","paga"].forEach(id=>$(id).addEventListener("input", ()=>render()));
