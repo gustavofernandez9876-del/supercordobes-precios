@@ -753,6 +753,22 @@ guardar();
 // Al resto: verdura 20% solo efectivo, fiambres/quesos 5% efectivo (como siempre).
 const CLIENTES_20 = ["LIZA DE DIOS"];   // cliente 0906, alta 10/12
 function clienteCon20(){ let fc=null; try{ fc=faCli; }catch(e){} if(!fc) return false; const r=norm(fc.razon||"").trim(); return CLIENTES_20.some(c=>norm(c)===r); }
+// CLIENTES_DTO (Gustavo 15/12): descuento por cliente (elegido en factura A/B, remito o cuenta corriente), con cualquier medio de pago.
+//  GASTON y BELEN FERNANDEZ: toda la mercadería 10%; verdura 20% en efectivo (10% con otro medio). Cigarrillos nunca.
+//  ANTONIONI (Julia/Tania): paleta y quesos 10%; el resto como a cualquiera.
+const CLIENTES_DTO = [
+  {nom:"GASTON FERNANDEZ", merc:0.10, fvEfe:0.20},
+  {nom:"BELEN FERNANDEZ",  merc:0.10, fvEfe:0.20},
+  {nom:"ANTONION", parte:true, paletaQueso:0.10},
+];
+function clienteVenta(){ let fc=null; try{ fc=faCli; }catch(e){} if (fc) return fc.razon||"";
+  try{ const c=ccSel && CC.find(x=>x.id===ccSel); if (c) return c.nombre||""; }catch(e){} return ""; }
+function clienteDto(){ const r=norm(clienteVenta()).replace(/\s+/g," ").trim(); if(!r) return null;
+  return CLIENTES_DTO.find(c=>c.parte ? r.includes(norm(c.nom)) : r===norm(c.nom)) || null; }
+function pctClienteDto(c,p){
+  if (c.paletaQueso) return ((/QUESO/i.test(p.rubro||"") && !/GLADE|AEROSOL|NACHO|COCO RALLADO|RALLADOR\b|MAC &|PAJARO/i.test(p.desc||"")) || /^QUESO\b/i.test(p.desc||"") || (/FIAMBR/i.test(p.rubro||"") && /\bPALETA\b/i.test(p.desc||""))) ? c.paletaQueso : 0;
+  if (p.fv && !/OFERTA/i.test(p.desc||"")) return pago==="Efectivo" ? c.fvEfe : c.merc;
+  return c.merc||0; }
 let _BAL_COD=null;
 function esFiambreCorte(p){ if(!p || !/FIAMBR|QUESO/i.test(p.rubro||"")) return false; if(!_BAL_COD) _BAL_COD=new Set(Object.values(BAL_PLU));
   return _BAL_COD.has(p.cod) || /X ?KG/i.test(p.desc||"") || /^(PLU)?\d{1,5}$/.test(p.bc||""); }
@@ -781,6 +797,12 @@ function calcLinea(l){
   if (p.cig || /cigarr|tabaco/i.test(p.rubro||"")){
     // Cigarrillos: NUNCA descuento. En efectivo precio de lista; con cualquier otro medio de pago, 10% de recargo.
     if (pago !== "Efectivo"){ desc = -bruto*0.10; motivo = "+10% recargo cigarrillos (no efectivo)"; }
+  }
+  else if (p.efe && clienteDto() && pctClienteDto(clienteDto(),p) > 0){
+    // 15/12 (Gustavo): descuento por cliente (CLIENTES_DTO), con cualquier medio de pago. Si el precio de contado efectivo rebaja más, va ese.
+    const c=clienteDto(), pc=pctClienteDto(c,p), libres = Math.max(0, q - ofertaUnid - cU);
+    desc = libres*p.precio*pc; if (pago === "Efectivo" && +p.precioEfe > 0 && +p.precioEfe < p.precio) desc = Math.max(desc, libres*(p.precio - p.precioEfe));
+    motivo = `${Math.round(pc*100)}% cliente ${p.fv?"(verdura)":""}`.trim();
   }
   else if ((pago === "Efectivo" || pago === "Transferencia" || pago === "QR") && p.efe && !(pago === "Efectivo" && +p.precioEfe > 0 && +p.precioEfe < p.precio)
            && ((p.fv && !/OFERTA/i.test(p.desc||"")) || esFiambreCorte(p)) && clienteCon20()){
