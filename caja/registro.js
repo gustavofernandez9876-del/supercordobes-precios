@@ -159,7 +159,7 @@ let STK = ls("cajaFBStock", {}); // { dia: {n:cantidadRegistros, agg:{cod:q}} }
 let STK_HOY = {ventas:new Map(), stock:new Map()};
 REG.stockListo=false;
 // Productos que se venden por caja/pack y descuentan unidades de otro código: {codPack: [codUnidad, unidades]}.
-const STOCK_EQUIV={"342600":["342534",6],
+const STOCK_EQUIV={"342600":["342534",6], "342758":["7301",5],
   "342745":[["10711",1],["342605",1],["8365",1],["1817",1],["341889",1],["11571",1],["11591",1],["341885",1],["4774",1],["7871",1]],
   "342746":[["5319",1],["7783",1],["8630",1],["7862",1],["1864",1],["342063",1],["10716",1],["3290",1]]};   // 17/12: CAJA NAVIDEÑA PREMIUM descuenta 1 de cada componente (lista de [código, unidades])   // 28/11: alfajor helado Cofler Block x6 -> 6 x 80g
 function stkLista(c,q){ const e=STOCK_EQUIV[c]; if(!e) return [[c,q]]; return (Array.isArray(e[0])?e:[e]).map(([u,n])=>[u,q*n]); }

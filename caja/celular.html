@@ -321,7 +321,7 @@ $("vAct").addEventListener("click", cargarVentas);
 
 // ---------- Recuento de stock ----------
 // Stock del sistema = stock.json (base) + entradas/ajustes (dias/<d>/stock) − ventas (dias/<d>/ventas), igual que registro.js de la caja.
-const STOCK_EQUIV = {"342600":["342534",6], "342745":[["10711",1],["342605",1],["8365",1],["1817",1],["341889",1],["11571",1],["11591",1],["341885",1],["4774",1],["7871",1]], "342746":[["5319",1],["7783",1],["8630",1],["7862",1],["1864",1],["342063",1],["10716",1],["3290",1]]};   // mismo que registro.js
+const STOCK_EQUIV = {"342600":["342534",6], "342758":["7301",5], "342745":[["10711",1],["342605",1],["8365",1],["1817",1],["341889",1],["11571",1],["11591",1],["341885",1],["4774",1],["7871",1]], "342746":[["5319",1],["7783",1],["8630",1],["7862",1],["1864",1],["342063",1],["10716",1],["3290",1]]};   // mismo que registro.js
 const stkLista = (c,q) => { const e = STOCK_EQUIV[c]; if (!e) return [[c,q]]; return (Array.isArray(e[0]) ? e : [e]).map(([u,n]) => [u, q*n]); };
 const STK_LS = PRUEBA ? "celStkPrueba" : "celStk", REC_LS = PRUEBA ? "celRecPrueba" : "celRec";
 let STKBASE = null, STKPAS = null, STKHOY = {}, STKLISTO = false, STKCARGANDO = null, STKTIMER = null;
