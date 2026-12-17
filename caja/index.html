@@ -1158,7 +1158,7 @@ function renderCtas(){
   const t=normN($("ctaBus").value);
   const ws=t.split(" ").filter(Boolean); const mesAct=diaISO(new Date()).slice(0,7);
   const pasaF=c=> ctaF==="cortadas" ? estadoCC(c).bloq : ctaF==="mes" ? ((c.boletas||[]).some(b=>b.fecha.slice(0,7)===mesAct) || ventas.some(v=>v.cliente===c.nombre && v.fecha && v.fecha.slice(3)===mesAct.slice(5)+"/"+mesAct.slice(0,4))) : true;
-  const lista=CC.filter(c=>{ const n=normN(c.nombre); return (c.saldo>0 || ctaF==="todas") && pasaF(c) && ws.every(w=>n.includes(w)); }).slice().sort((a,b)=>(b.saldo-a.saldo)||a.nombre.localeCompare(b.nombre));
+  const lista=CC.filter(c=>{ const n=normN(c.nombre); return (c.saldo>0 || ctaF==="todas" || ws.length) && pasaF(c) && ws.every(w=>n.includes(w)); }).slice().sort((a,b)=>(b.saldo-a.saldo)||a.nombre.localeCompare(b.nombre));
   const cort=CC.filter(c=>estadoCC(c).bloq), porV=CC.filter(c=>{const e=estadoCC(c);return !e.bloq&&e.cls==="warn";});
   $("ctaRes").innerHTML=`${CC.length} cuentas · ${CC.filter(c=>c.saldo>0).length} con saldo · total ${fmt(CC.reduce((a,c)=>a+Math.max(0,c.saldo),0))} · <b style="color:var(--off)">${cort.length} cortadas</b> · ${porV.length} vencen en 5 días o menos`;
   const pendA=CC.filter(c=>c.autorizada===false);
@@ -1238,7 +1238,7 @@ let ctaF="todas";
 $("ctaChips").addEventListener("click",e=>{ const b=e.target.closest("[data-cf]"); if(!b) return; ctaF=b.dataset.cf; [...$("ctaChips").children].forEach(x=>x.setAttribute("aria-pressed",x===b)); renderCtas(); });
 $("ctaBus").addEventListener("keydown", e=>{ if(e.key==="Enter"){ e.preventDefault(); abrirPrimera(true); } });
 function renderCC(){
-  const opts = CC.map(c=>{ const e=estadoCC(c); return `<option value="${c.id}">${c.nombre}${c.saldo>0?" · "+fmt(c.saldo):""}${e.pend?" · SIN AUTORIZAR":e.bloq?" · CORTADA":""}</option>`; }).join("");
+  const opts = CC.slice().sort((x,y)=>String(x.nombre||"").localeCompare(String(y.nombre||""),"es")).map(c=>{ const e=estadoCC(c); return `<option value="${c.id}">${c.nombre}${c.saldo>0?" · "+fmt(c.saldo):""}${e.pend?" · SIN AUTORIZAR":e.bloq?" · CORTADA":""}</option>`; }).join("");
   const s1 = $("ccCli").value; $("ccCli").innerHTML = `<option value="">— Elegir cliente —</option>`+opts; $("ccCli").value = ccSel || s1 || "";
   const s2 = $("pgCli").value; $("pgCli").innerHTML = CC.filter(c=>c.saldo>0).map(c=>`<option value="${c.id}">${c.nombre}</option>`).join("") || `<option value="">Nadie debe</option>`;
   if ([...$("pgCli").options].some(o=>o.value===s2)) $("pgCli").value = s2;
