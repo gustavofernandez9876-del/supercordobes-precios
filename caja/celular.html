@@ -332,8 +332,21 @@ function aggDia(agg, vs, ss){
     v.items.forEach(i => suma(i, -1)); });
   Object.values(ss||{}).forEach(s => { if (s && !s.anulado) (s.items||[]).forEach(i => suma(i, 1)); });
 }
-async function cuantos(p){ const r = await fetch(FB + "/" + p + ".json?shallow=true"); if (!r.ok) throw new Error("La nube respondió " + r.status); return Object.keys((await r.json())||{}).length; }
-async function refrescarHoy(){ const a = {}; aggDia(a, await fb("dias/"+hoy()+"/ventas"), await fb("dias/"+hoy()+"/stock")); STKHOY = a; }
+// 17/12: en el teléfono un solo pedido que fallaba (señal, muchos días) cortaba todo el cálculo y no guardaba nada: se empezaba de cero
+// cada vez y lo contado quedaba "sin dato" para siempre. Ahora cada pedido se reintenta y cada día calculado queda guardado.
+async function fbR(path, q){ let err; for (let i = 0; i < 4; i++){ try{ const r = await fetch(FB + "/" + path + ".json" + (q||""), {cache:"no-store"}); if (!r.ok) throw new Error("La nube respondió " + r.status); return await r.json(); }catch(e){ err = e; await new Promise(ok => setTimeout(ok, 1500*(i+1))); } } throw err; }
+async function cuantos(p){ return Object.keys((await fbR(p, "?shallow=true"))||{}).length; }
+const diaDe = ts => { const d = new Date(ts); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); };
+// Movimientos (ventas y stock) de esos códigos con hora: para saber el stock del sistema EN EL MOMENTO en que se contó.
+async function movsDesde(cods, desde){
+  const r = await fbR("dias", "?shallow=true"), dias = Object.keys(r||{}).filter(d => d >= diaDe(desde) && d <= hoy()).sort(), l = [];
+  for (const d of dias){ const vs = await fbR("dias/"+d+"/ventas"), ss = await fbR("dias/"+d+"/stock");
+    const add = (t, i, signo, abs) => { if (!i || !i.cod) return; stkLista(i.cod, abs ? Math.abs(+i.q||0) : (+i.q||0)).forEach(([c,q]) => { if (cods.has(c)) l.push([+t||0, c, signo*q]); }); };
+    Object.values(vs||{}).forEach(v => { if (!v || !v.items) return; if (v.nc){ if (v.devuelveStock) v.items.forEach(i => add(v.ts, i, 1, true)); return; } v.items.forEach(i => add(v.ts, i, -1)); });
+    Object.values(ss||{}).forEach(s => { if (s && !s.anulado) (s.items||[]).forEach(i => add(s.ts, i, 1)); }); }
+  return l;
+}
+async function refrescarHoy(){ const a = {}; aggDia(a, await fbR("dias/"+hoy()+"/ventas"), await fbR("dias/"+hoy()+"/stock")); STKHOY = a; }
 function cargarStock(){
   if (STKCARGANDO) return STKCARGANDO;
   STKCARGANDO = (async () => {
@@ -343,15 +356,19 @@ function cargarStock(){
       const f = String(STKBASE.fecha||"28/10/2026").split("/"), base = f[2]+"-"+f[1].padStart(2,"0")+"-"+f[0].padStart(2,"0");
       let cache = {}; try{ cache = JSON.parse(localStorage.getItem(STK_LS)||"{}"); }catch(e){}
       if (cache.base !== base || !cache.dias) cache = {base, dias:{}};
-      const r = await fetch(FB + "/dias.json?shallow=true"); const dias = Object.keys((await r.json())||{}).sort();
-      const pasados = dias.filter(d => d >= base && d < hoy()), cola = pasados.slice(); let hechos = 0;
+      const dias = Object.keys((await fbR("dias", "?shallow=true"))||{}).sort();
+      const pasados = dias.filter(d => d >= base && d < hoy()), cola = pasados.slice(); let hechos = 0, fallas = 0;
+      const guardar = () => { try{ localStorage.setItem(STK_LS, JSON.stringify(cache)); }catch(e){} };
       async function trab(){ while (cola.length){ const d = cola.shift();
-        const n = (await cuantos("dias/"+d+"/ventas")) + "/" + (await cuantos("dias/"+d+"/stock"));
-        if (!cache.dias[d] || cache.dias[d].n !== n){ const agg = {}; aggDia(agg, await fb("dias/"+d+"/ventas"), await fb("dias/"+d+"/stock")); cache.dias[d] = {n, agg}; }
-        hechos++; $("rStkEst").textContent = `Calculando el stock del sistema… ${hechos} de ${pasados.length} días`; } }
-      await Promise.all([0,1,2,3].map(trab));
+        try{
+          const n = (await cuantos("dias/"+d+"/ventas")) + "/" + (await cuantos("dias/"+d+"/stock"));
+          if (!cache.dias[d] || cache.dias[d].n !== n){ const agg = {}; aggDia(agg, await fbR("dias/"+d+"/ventas"), await fbR("dias/"+d+"/stock")); cache.dias[d] = {n, agg}; guardar(); }
+        }catch(e){ fallas++; }
+        hechos++; $("rStkEst").textContent = `Calculando el stock del sistema… ${hechos} de ${pasados.length} días` + (fallas ? ` (${fallas} sin señal, se reintenta)` : ""); } }
+      await Promise.all([0,1,2].map(trab));
+      if (fallas){ setTimeout(cargarStock, 15000); throw new Error(fallas + " día(s) no bajaron (señal); se reintenta solo en 15 s, lo ya bajado queda guardado"); }
       Object.keys(cache.dias).forEach(d => { if (!pasados.includes(d)) delete cache.dias[d]; });
-      try{ localStorage.setItem(STK_LS, JSON.stringify(cache)); }catch(e){}
+      guardar();
       const agg = {}; Object.values(cache.dias).forEach(x => Object.entries(x.agg).forEach(([c,q]) => agg[c] = (agg[c]||0) + q));
       STKPAS = agg; await refrescarHoy(); STKLISTO = true;
       completarSinDato();
@@ -368,15 +385,23 @@ function stockSis(cod){
   return Math.round(n(cod)*1000)/1000;
 }
 // 14/12: lo contado antes de que termine el cálculo quedaba "sin dato" y no se podía aplicar. Cuando el stock está listo,
-// se completa solo (sistema = stock al completar; queda marcado sistemaTarde).
+// se completa solo (queda marcado sistemaTarde). 17/12: sistema = stock EN EL MOMENTO DE CONTAR (stock de ahora menos lo que se
+// movió después de contar); antes tomaba el de ahora y lo vendido entre el conteo y el cálculo se contaba dos veces.
+let COMPLETANDO = null;
 async function completarSinDato(){
   if (!STKLISTO || !REC || !REC.c) return 0;
-  const upd = {}; let n = 0;
-  Object.entries(REC.c).forEach(([k,x]) => { if (x.aplicado || x.dif != null) return; const sis = stockSis(x.cod); if (sis == null) return;
-    x.sistema = sis; x.dif = Math.round(((+x.q||0) - sis)*1000)/1000; x.sistemaTarde = true;
-    upd["c/"+k+"/sistema"] = sis; upd["c/"+k+"/dif"] = x.dif; upd["c/"+k+"/sistemaTarde"] = true; n++; });
-  if (n){ try{ await fb("recuentos/"+REC.id, {method:"PATCH", body:JSON.stringify(upd)}); }catch(e){} listarContados(); }
-  return n;
+  if (COMPLETANDO) return COMPLETANDO;
+  return COMPLETANDO = (async () => { try{
+    const sin = Object.entries(REC.c).filter(([k,x]) => !x.aplicado && x.dif == null && x.cod); if (!sin.length) return 0;
+    let movs; try{ movs = await movsDesde(new Set(sin.map(([k,x]) => x.cod)), Math.min(...sin.map(([k,x]) => +x.ts||Date.now()))); }catch(e){ return 0; }
+    const upd = {}; let n = 0;
+    sin.forEach(([k,x]) => { const ahora = stockSis(x.cod); if (ahora == null) return;
+      const despues = movs.filter(m => m[1] === x.cod && m[0] > x.ts).reduce((a,m) => a + m[2], 0);
+      const sis = Math.round((ahora - despues)*1000)/1000;
+      x.sistema = sis; x.dif = Math.round(((+x.q||0) - sis)*1000)/1000; x.sistemaTarde = true;
+      upd["c/"+k+"/sistema"] = sis; upd["c/"+k+"/dif"] = x.dif; upd["c/"+k+"/sistemaTarde"] = true; n++; });
+    if (n){ try{ await fb("recuentos/"+REC.id, {method:"PATCH", body:JSON.stringify(upd)}); }catch(e){} listarContados(); }
+    return n; } finally { COMPLETANDO = null; } })();
 }
 const qtxt = x => x == null ? "—" : (Math.round(x*1000)/1000).toLocaleString("es-AR");
 const kcod = c => String(c).replace(/[.#$\[\]\/]/g, "_");
@@ -496,7 +521,8 @@ $("rAplicar").addEventListener("click", async () => {
   const todos = Object.values(REC.c||{}).filter(x => !x.aplicado);
   if (todos.some(x => x.dif == null)){
     if (!STKLISTO){ toast("Todavía se está calculando el stock del sistema. Cuando termine, lo contado se completa solo: tocá Aplicar de nuevo."); cargarStock(); return; }
-    await completarSinDato(); }
+    await completarSinDato();
+    if (Object.values(REC.c||{}).some(x => !x.aplicado && x.dif == null)){ toast("No se pudo calcular el stock de algunos productos (señal). Probá de nuevo en un rato: no se aplicó nada."); return; } }
   const l = todos.filter(x => x.dif);
   if (!todos.length){ toast("No hay nada sin aplicar"); return; }
   const mas = l.filter(x => x.dif > 0).reduce((s,x) => s + x.dif, 0), menos = l.filter(x => x.dif < 0).reduce((s,x) => s + x.dif, 0);
