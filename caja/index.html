@@ -1663,11 +1663,16 @@ function emitirNC(){
   if (!ncSel || !ncAut) return;
   const motivo=$("ncMotivo").value.trim(); if (!motivo){ aviso("Escribí el motivo de la nota de crédito."); $("ncMotivo").focus(); return; }
   const items=[]; ncSel.items.forEach((it,i)=>{ const q=Math.min(+$("ncQ"+i).value||0,+$("ncQ"+i).max||0);
-    if ($("ncChk"+i).checked && q>0) items.push({idx:i, desc:it.desc, q, importe:-Math.round(it.importe*q/it.q)}); });
+    if ($("ncChk"+i).checked && q>0) items.push({idx:i, cod:it.cod, desc:it.desc, q, importe:-Math.round(it.importe*q/it.q)}); });
   if (!items.length){ aviso("Marcá al menos un producto para acreditar."); return; }
+  // 17/12: si la factura original tiene CAE, la nota de crédito va a ARCA vinculada a esa factura.
+  const ncFiscal = !!(ncSel.arca && ncSel.arca.cae) && /^Factura [AB]$/.test(ncSel.comp);
+  if (ncSel.arca && ncSel.arca.pendiente){ aviso("La factura #"+ncSel.nro+" todavía no tiene CAE de ARCA. Esperá a que se autorice (o cambiale el tipo) antes de hacer la nota de crédito."); return; }
+  if (ncFiscal && !ARCA.on){ aviso("La factura #"+ncSel.nro+" tiene CAE de ARCA: la nota de crédito se hace desde una caja con ARCA prendido."); return; }
   const total = items.reduce((a,x)=>a+x.importe,0);
   const nc = {nro:nro++, nc:true, ref:ncSel.nro, fecha:hoy(), hora:hora(), caja:$("caja").value, turno:$("turno").value, cajero:$("cajero").value.trim()||"Sin nombre",
-    autorizo:ncAut, motivo, devuelveStock:$("ncStock").checked, pago:ncSel.pago, comp:tipoNC(ncSel.comp), cliente:ncSel.cliente||"", clienteFA:ncSel.clienteFA||null, total, items};
+    autorizo:ncAut, motivo, devuelveStock:$("ncStock").checked, pago:ncSel.pago, comp:tipoNC(ncSel.comp), cliente:ncSel.cliente||"", clienteFA:ncSel.clienteFA||null, total, items,
+    asoc: ncFiscal ? {tipo:ncSel.arca.tipo, pv:ncSel.arca.pv, nro:ncSel.arca.nro, cuit:ARCA_CUIT, fecha:ncSel.arca.fecha} : null};
   ventas.push(nc); guardar();
   try{ registrarCambio(`Nota de crédito #${nc.nro} sobre venta #${nc.ref} (${ncSel.fecha} ${ncSel.hora}) por ${fmt(total)} · autorizó ${ncAut} · motivo: ${motivo} · ${items.map(i=>i.q+" "+i.desc).join(", ")}`); }catch(e){}
   if (ncSel.pago==="Cuenta corriente" && ncSel.cliente){ const c=CC.find(x=>x.nombre===ncSel.cliente);
@@ -1678,9 +1683,10 @@ function emitirNC(){
     `<hr><div class="tl num" style="font-size:20px;font-weight:700"><span>TOTAL</span><span>${fmt(total)}</span></div>
      <div class="tl"><span>Autorizó</span><span>${nc.autorizo}</span></div><div class="tl"><span>Motivo</span><span>${motivo}</span></div>
      <div class="tl"><span>Devolución</span><span>${nc.pago==="Cuenta corriente"?"Se descontó de la cuenta corriente":"Sale de la caja en "+nc.pago}</span></div>
-     <div style="font-size:12px;color:var(--muted);margin-top:8px">${nc.devuelveStock?"La mercadería vuelve al stock. ":""}${nc.comp.startsWith("Nota")?"En el sistema final se pide el CAE a ARCA, vinculada a la factura original.":"No va a ARCA."}</div>
+     <div style="font-size:12px;color:var(--muted);margin-top:8px">${nc.devuelveStock?"La mercadería vuelve al stock. ":""}${ncFiscal?"Se pide el CAE a ARCA, vinculada a la "+ncSel.comp+" "+String(ncSel.arca.pv).padStart(5,"0")+"-"+String(ncSel.arca.nro).padStart(8,"0")+".":nc.comp.startsWith("Nota")?"La factura original no tiene CAE: esta nota no va a ARCA.":"No va a ARCA."}</div>
      <button class="btn primary" id="btnVolverNC" type="button" style="width:100%;margin-top:14px">Volver a la caja</button>`;
   $("modal").hidden=false; render();
+  if (ncFiscal) arcaPedir(nc, true);
 }
 $("btnNC").addEventListener("click", abrirNC);
 $("ncCerrar").addEventListener("click", ()=>{ $("ncModal").hidden=true; $("scan").focus(); });
@@ -2246,9 +2252,25 @@ function verVenta(v){
     (v.motivo?`<div class="tl"><span>Motivo</span><span>${escH(v.motivo)}</span></div><div class="tl"><span>Autorizó</span><span>${escH(v.autorizo)}</span></div>`:"")+
     (v.pagos&&v.pagos.length?v.pagos.map(x=>`<div class="tl num" style="font-size:13px"><span>  ${escH(x.medio)}</span><span>${fmt(x.monto)}</span></div>`).join(""):"")+cambios+
     (sePuede?`<button class="btn" id="btnCorrPago" type="button" style="width:100%;margin-top:14px">💳 Corregir forma de pago</button>`:"")+
+    // 17/12: cambiar el tipo de comprobante mientras no tenga CAE (ej. Factura B a un monotributista → Factura A).
+    (sePuede && !(v.arca&&v.arca.cae) && /^(Factura [AB]|Remito interno)$/.test(v.comp)?`<div style="display:flex;gap:6px;margin-top:8px;align-items:center"><span style="white-space:nowrap">Cambiar a:</span><select id="vvCompSel" style="flex:1"><option value="">Elegí…</option>${["Factura A","Factura B","Remito interno"].filter(c=>c!==v.comp).map(c=>`<option>${c}</option>`).join("")}</select><button class="btn" id="vvCompOk" type="button">Cambiar</button></div>`:"")+
     `<button class="btn primary" id="btnReimp" type="button" style="width:100%;margin-top:6px">🖨 Reimprimir ticket</button><button class="btn" id="btnVolverNC" type="button" style="width:100%;margin-top:6px">Cerrar</button>`;
   $("modal").hidden=false; $("btnReimp").onclick=()=>{ try{ imprimirTicket(v); }catch(e){ aviso("No se pudo imprimir: "+e.message); } };
   if (sePuede) $("btnCorrPago").onclick=()=>corregirPago(v);
+  if ($("vvCompOk")) $("vvCompOk").onclick=()=>cambiarComp(v, $("vvCompSel").value);
+}
+// 17/12: cambia el tipo de comprobante de una venta sin CAE y, si es factura, la manda a ARCA.
+function cambiarComp(v, n){
+  if (!n){ aviso("Elegí a qué tipo de comprobante cambiarla."); return; }
+  if (v.arca && v.arca.cae){ aviso("Ya tiene CAE de ARCA: para cambiarla hay que hacer una nota de crédito."); return; }
+  if (n==="Factura A" && !(v.clienteFA && (v.clienteFA.cuit||v.clienteFA.doc))){ aviso("Para Factura A la venta tiene que tener un cliente con CUIT."); return; }
+  const ant=v.comp; if (!confirm(`¿Cambiar la venta #${v.nro} de ${ant} a ${n}?`)) return;
+  v.comp=n; v.cambioComp={de:ant, a:n, hora:hora(), dia:hoy()};
+  if (n==="Remito interno"){ v.arca=null; } else if (ARCA.on){ v.arca={pendiente:true, desde:v.ts||Date.now(), error:""}; }
+  guardar(); try{ registrarCambio(`Venta #${v.nro} cambiada de ${ant} a ${n}`); }catch(e){}
+  aviso(`Venta #${v.nro} cambiada de ${ant} a ${n}.`+(n!=="Remito interno"&&ARCA.on?" Se pide el CAE a ARCA…":""));
+  $("modal").hidden=true; try{ render(); }catch(e){}
+  if (n!=="Remito interno" && ARCA.on) arcaPedir(v, true).then(()=>{ try{ arcaAviso(); }catch(e){} });
 }
 const MEDIOS_CORR=["Efectivo","Débito","Crédito","QR","Transferencia","Cuenta corriente"];
 function corregirPago(v){
@@ -5109,14 +5131,19 @@ $("arcaReint").addEventListener("click",async()=>{ for(const v of ventas.filter(
 const COND={"IVA Responsable Inscripto":1,"Responsable Inscripto":1,"IVA Sujeto Exento":4,"Exento":4,"Consumidor Final":5,"Responsable Monotributo":6,"Monotributo":6};
 function ivaDe(cod){ const p=PRODUCTOS.find(x=>x.cod===cod); if(p&&p.iva!=null) return +p.iva; return p&&p.fv?10.5:21; }
 function arcaPayload(v){
-  const esA=v.comp==="Factura A", c=v.clienteFA; let docTipo=99, docNro=0, cond=5;
+  // 17/12: también notas de crédito (3 = NC A, 8 = NC B), vinculadas a la factura original.
+  const tipoAfip={"Factura A":1,"Factura B":6,"Nota de crédito A":3,"Nota de crédito B":8}[v.comp]||6;
+  const esA=tipoAfip===1||tipoAfip===3, c=v.clienteFA; let docTipo=99, docNro=0, cond=5;
   if(c){ const cuit=String(c.cuit||"").replace(/\D/g,""), dni=String(c.doc||"").replace(/\D/g,"");
     if(cuit){ docTipo=80; docNro=cuit; } else if(dni){ docTipo=96; docNro=dni; }
     cond = COND[c.cond] || (esA?1:5); }
-  // Condiciones IVA válidas por clase (FEParamGetCondicionIvaReceptor): A → 1,6,13,16; B → 4,5,6,7,8,9,10,13,15,16
+  // Condiciones IVA válidas por clase (FEParamGetCondicionIvaReceptor): A → 1,6,13,16; B → 4,5,7,8,9,10,15.
+  // 17/12: Monotributo (6/13/16) es clase A: en una B ARCA rechaza con 10243 → va como consumidor final.
   if(esA){ if(![1,6,13,16].includes(cond)) cond=1; }
-  else if(![4,5,6,7,8,9,10,13,15,16].includes(cond)){ cond=5; if(v.total<10000000){ docTipo=99; docNro=0; } }
-  return {pv:+ARCA.pv, tipo: esA?1:6, docTipo, docNro, condIva:cond, total:v.total, items:v.items.map(i=>({importe:i.importe, iva:ivaDe(i.cod)}))};
+  else if(![4,5,7,8,9,10,15].includes(cond)){ cond=5; if(Math.abs(v.total)<10000000){ docTipo=99; docNro=0; } }
+  const p={pv:+ARCA.pv, tipo:tipoAfip, docTipo, docNro, condIva:cond, total:Math.abs(v.total), items:v.items.map(i=>({importe:Math.abs(i.importe), iva:ivaDe(i.cod)}))};
+  if(v.nc && v.asoc) p.cbtesAsoc=[{tipo:v.asoc.tipo, pv:v.asoc.pv, nro:v.asoc.nro, cuit:v.asoc.cuit, fecha:v.asoc.fecha}];
+  return p;
 }
 let arcaSilencio=false, arcaCorriendo=false;
 // Reintento automático cada 2 minutos de los CAE pendientes + aviso si alguno pasa de 24 h.
@@ -5127,11 +5154,15 @@ function arcaAviso(){ const pend=ventas.filter(v=>v.arca&&v.arca.pendiente); con
   const b=$("btnArca"); if(b){ b.textContent="ARCA: "+(ARCA.on?"PV "+ARCA.pv:"apagado")+(n?` · ${n} sin CAE`:""); b.style.background=n?(hs>=12?"var(--off)":"#e8a33d"):""; b.style.color=n?"#fff":""; }
   try{ if(typeof arcaPend==="function" && !$("arcaModal").hidden) arcaPend(); }catch(e){}
   try{ if(NUBE) NUBE.doc("sync/arca_"+($("caja").value||"caja").replace(/\s+/g,"")).set({caja:$("caja").value, maq:MAQ, pendientes:n, desde:viejo||null, horas:hs, error:n?(pend[0].arca.error||""):"", t:Date.now()}).catch(()=>{}); }catch(e){} }
+// 17/12 (pedido de Gustavo): venta #12074 de Caja 1 a ANDINO SANTIAGO EZEQUIEL (Monotributo, CUIT 20374408837) salió
+// como Factura B y ARCA la rechazaba (10243). Sin CAE: pasa sola a Factura A y se pide el CAE en el próximo reintento.
+(function(){ try{ const v=ventas.find(x=>x.nro==12074 && x.caja==="Caja 1" && x.comp==="Factura B" && !(x.arca&&x.arca.cae) && x.clienteFA && String(x.clienteFA.cuit||"").replace(/\D/g,"")==="20374408837");
+  if(v){ v.comp="Factura A"; v.cambioComp={de:"Factura B", a:"Factura A", hora:hora(), dia:hoy(), motivo:"Cliente monotributista: corresponde Factura A (ARCA rechazaba la B, error 10243)"}; guardar(); try{ registrarCambio("Venta #12074 cambiada de Factura B a Factura A (cliente monotributista, ARCA rechazaba la B)"); }catch(e){} } }catch(e){} })();
 setInterval(arcaAuto, 120000); setTimeout(arcaAuto, 15000);
 async function arcaPedir(v,imprimir){
   // 09/12: una factura de $0 (ej. Caja 2 08/12 nº 2893: 4 productos con ENVASE que la dejó en cero) ARCA no la autoriza
   // nunca (error 10018) y quedaba para siempre como "1 sin CAE". Se marca como venta sin factura y sale de la lista.
-  if(!(+v.total>0)){ v.arca={sinFactura:true, motivo:"Total $0: ARCA no autoriza comprobantes en cero"}; guardar(); if(imprimir) imprimirTicket(v); return false; }
+  if(!(Math.abs(+v.total)>0)){ v.arca={sinFactura:true, motivo:"Total $0: ARCA no autoriza comprobantes en cero"}; guardar(); if(imprimir) imprimirTicket(v); return false; }
   try{ const r=await fetch(ARCA_URL+"/cae",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(arcaPayload(v))}); const j=await r.json();
     if(j.ok){ v.arca=j.r; guardar(); aviso(`${v.comp} ${String(j.r.pv).padStart(5,"0")}-${String(j.r.nro).padStart(8,"0")} · CAE ${j.r.cae}`); if(imprimir) imprimirTicket(v); return true; }
     v.arca={pendiente:true, desde:(v.arca&&v.arca.desde)||v.ts||Date.now(), error:(j.r&&[...(j.r.errores||[]),...(j.r.obs||[])].join(" | "))||j.error||"rechazado"}; guardar(); if(!arcaSilencio) aviso("ARCA no autorizó: "+v.arca.error);
@@ -5149,15 +5180,15 @@ function arcaQR(v){ const a=v.arca, f=a.fecha;
 const imprimirTicketOrig=imprimirTicket;
 imprimirTicket=function(v){
   if(!(v.arca&&v.arca.cae)) return imprimirTicketOrig(v);
-  const a=v.arca, esA=a.tipo===1, esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])), f=a.fecha, fv=String(a.caeVto);
+  const a=v.arca, esA=a.tipo===1||a.tipo===3, esNC=a.tipo===3||a.tipo===8, esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])), f=a.fecha, fv=String(a.caeVto);
   const qr=arcaQR(v), c=v.clienteFA;
   const h=`<html><head><meta charset="utf-8"><style>@page{size:58mm auto;margin:0}body{font-family:Arial,sans-serif;font-size:10.5px;width:44mm;margin:0 0 0 1mm;overflow-wrap:anywhere}.c{text-align:center}.r{display:flex;justify-content:space-between;gap:4px}.t{font-size:14px;font-weight:bold}hr{border:0;border-top:1px dashed #000}</style></head><body>
   <div class="c t">SUPER CORDOBES</div><div class="c">de FERNANDEZ GUSTAVO GABRIEL</div><div class="c">General Paz 370 - Gral. Levalle (6132)</div>
   <div>CUIT 20-21695030-6 · IVA Resp. Inscripto</div><div>IIBB 20-21695030-6 · Inicio act. 03/2020</div><hr>
-  <div class="c t">FACTURA ${esA?"A":"B"}</div><div class="c">Cód. ${esA?"001":"006"} · ORIGINAL</div>
+  <div class="c t">${esNC?"NOTA DE CRÉDITO":"FACTURA"} ${esA?"A":"B"}</div><div class="c">Cód. ${String(a.tipo).padStart(3,"0")} · ORIGINAL</div>${esNC&&v.asoc?`<div>Comprobante asociado: ${v.asoc.tipo===1?"Factura A":"Factura B"} ${String(v.asoc.pv).padStart(5,"0")}-${String(v.asoc.nro).padStart(8,"0")}</div>`:""}
   <div>Nro ${String(a.pv).padStart(5,"0")}-${String(a.nro).padStart(8,"0")}</div><div>Fecha ${f.slice(6,8)}/${f.slice(4,6)}/${f.slice(0,4)} ${esc(v.hora)}</div>
   ${c?`<hr><div>${esc(c.razon)}</div><div>${c.cuit?"CUIT "+esc(c.cuit):c.doc?"DNI "+esc(c.doc):""}</div><div>${esc(c.cond||"")}</div>`:`<div>A CONSUMIDOR FINAL</div>`}<hr>
-  ${v.items.map(i=>`<div>${esc(i.q)} ${esc(i.desc)}</div><div class="r"><span>${esA?"IVA "+ivaDe(i.cod)+"%":""}</span><span>${fmt(i.importe)}</span></div>`).join("")}
+  ${v.items.map(i=>`<div>${esc(i.q)} ${esc(i.desc)}</div><div class="r"><span>${esA?"IVA "+ivaDe(i.cod)+"%":""}</span><span>${fmt(Math.abs(i.importe))}</span></div>`).join("")}
   <hr>${esA?`<div class="r"><span>Neto gravado</span><span>${fmt(a.neto)}</span></div><div class="r"><span>IVA</span><span>${fmt(a.iva)}</span></div>${a.exento?`<div class="r"><span>Exento</span><span>${fmt(a.exento)}</span></div>`:""}`:""}
   <div class="r t"><span>TOTAL</span><span>${fmt(a.total)}</span></div><div class="r"><span>${esc(v.pago)}</span><span></span></div>
   ${esA?"":`<hr><div style="font-size:9.5px">Régimen de Transparencia Fiscal al Consumidor (Ley 27.743)</div><div class="r"><span>IVA contenido</span><span>${fmt(a.iva)}</span></div>`}
