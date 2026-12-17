@@ -321,12 +321,12 @@ $("vAct").addEventListener("click", cargarVentas);
 
 // ---------- Recuento de stock ----------
 // Stock del sistema = stock.json (base) + entradas/ajustes (dias/<d>/stock) − ventas (dias/<d>/ventas), igual que registro.js de la caja.
-const STOCK_EQUIV = {"342600":["342534",6]};   // mismo que registro.js
-const stkCod = (c,q) => { const e = STOCK_EQUIV[c]; return e ? [e[0], q*e[1]] : [c, q]; };
+const STOCK_EQUIV = {"342600":["342534",6], "342745":[["10711",1],["342605",1],["8365",1],["1817",1],["341889",1],["11571",1],["11591",1],["341885",1],["4774",1]]};   // mismo que registro.js
+const stkLista = (c,q) => { const e = STOCK_EQUIV[c]; if (!e) return [[c,q]]; return (Array.isArray(e[0]) ? e : [e]).map(([u,n]) => [u, q*n]); };
 const STK_LS = PRUEBA ? "celStkPrueba" : "celStk", REC_LS = PRUEBA ? "celRecPrueba" : "celRec";
 let STKBASE = null, STKPAS = null, STKHOY = {}, STKLISTO = false, STKCARGANDO = null, STKTIMER = null;
 function aggDia(agg, vs, ss){
-  const suma = (i, signo, abs) => { if (!i || !i.cod) return; const [c,q] = stkCod(i.cod, abs ? Math.abs(+i.q||0) : (+i.q||0)); agg[c] = (agg[c]||0) + signo*q; };
+  const suma = (i, signo, abs) => { if (!i || !i.cod) return; stkLista(i.cod, abs ? Math.abs(+i.q||0) : (+i.q||0)).forEach(([c,q]) => { agg[c] = (agg[c]||0) + signo*q; }); };
   Object.values(vs||{}).forEach(v => { if (!v || !v.items) return;
     if (v.nc){ if (v.devuelveStock) v.items.forEach(i => suma(i, 1, true)); return; }
     v.items.forEach(i => suma(i, -1)); });
@@ -364,7 +364,7 @@ function cargarStock(){
 function stockSis(cod){
   if (!STKLISTO) return null;
   const n = c => (+STKBASE.s[c]||0) + (STKPAS[c]||0) + (STKHOY[c]||0);
-  const e = STOCK_EQUIV[cod]; if (e) return Math.floor(n(e[0]) / e[1]);
+  if (STOCK_EQUIV[cod]) return Math.min(...stkLista(cod,1).map(([u,x]) => Math.floor(n(u) / x)));
   return Math.round(n(cod)*1000)/1000;
 }
 // 14/12: lo contado antes de que termine el cálculo quedaba "sin dato" y no se podía aplicar. Cuando el stock está listo,

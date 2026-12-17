@@ -159,10 +159,11 @@ let STK = ls("cajaFBStock", {}); // { dia: {n:cantidadRegistros, agg:{cod:q}} }
 let STK_HOY = {ventas:new Map(), stock:new Map()};
 REG.stockListo=false;
 // Productos que se venden por caja/pack y descuentan unidades de otro código: {codPack: [codUnidad, unidades]}.
-const STOCK_EQUIV={"342600":["342534",6]};   // 28/11: alfajor helado Cofler Block x6 -> 6 x 80g
-function stkCod(c,q){ const e=STOCK_EQUIV[c]; return e?[e[0],q*e[1]]:[c,q]; }
-function sumarItems(agg, items, signo){ (items||[]).forEach(i=>{ if(!i||!i.cod) return; const [c,q]=stkCod(i.cod,+i.q||0); agg[c]=(agg[c]||0)+signo*q; }); }
-function aggVenta(agg, v){ if(!v||!v.items) return; if(v.nc){ if(v.devuelveStock) v.items.forEach(i=>{ const [c,q]=stkCod(i.cod,Math.abs(+i.q||0)); agg[c]=(agg[c]||0)+q; }); return; } sumarItems(agg, v.items, -1); }
+const STOCK_EQUIV={"342600":["342534",6],
+  "342745":[["10711",1],["342605",1],["8365",1],["1817",1],["341889",1],["11571",1],["11591",1],["341885",1],["4774",1]]};   // 17/12: CAJA NAVIDEÑA PREMIUM descuenta 1 de cada componente (lista de [código, unidades])   // 28/11: alfajor helado Cofler Block x6 -> 6 x 80g
+function stkLista(c,q){ const e=STOCK_EQUIV[c]; if(!e) return [[c,q]]; return (Array.isArray(e[0])?e:[e]).map(([u,n])=>[u,q*n]); }
+function sumarItems(agg, items, signo){ (items||[]).forEach(i=>{ if(!i||!i.cod) return; stkLista(i.cod,+i.q||0).forEach(([c,q])=>{ agg[c]=(agg[c]||0)+signo*q; }); }); }
+function aggVenta(agg, v){ if(!v||!v.items) return; if(v.nc){ if(v.devuelveStock) v.items.forEach(i=>{ if(!i||!i.cod) return; stkLista(i.cod,Math.abs(+i.q||0)).forEach(([c,q])=>{ agg[c]=(agg[c]||0)+q; }); }); return; } sumarItems(agg, v.items, -1); }
 function baseISO(){ return dmy2iso(STOCK&&STOCK.fecha) || "2026-10-28"; }
 async function cargarDia(d, completo){
   const out={n:0, agg:{}};
@@ -213,7 +214,7 @@ REG.registrarStock = function(mov){
 REG.actualizarStock = actualizarStock;
 // Reemplaza el cálculo de stock de la caja (antes: stock.json − ventas de esta compu y las de hoy).
 stockDe = function(p){
-  if(p&&STOCK_EQUIV[p.cod]){ const [u,x]=STOCK_EQUIV[p.cod]; const n=(+STOCK.s[u]||0)+(AGG[u]||0); return Math.floor(n/x); }
+  if(p&&STOCK_EQUIV[p.cod]){ return Math.min(...stkLista(p.cod,1).map(([u,x])=>Math.floor(((+STOCK.s[u]||0)+(AGG[u]||0))/x))); }
   if(!p||STOCK.s[p.cod]==null && AGG[p.cod]==null) return null;
   const n = (+STOCK.s[p.cod]||0) + (AGG[p.cod]||0);
   return Math.round(n*100)/100;
