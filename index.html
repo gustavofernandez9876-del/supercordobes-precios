@@ -560,12 +560,13 @@ function procesar(codigo){
   codigo = String(codigo||'').trim();
   if(!codigo) return;
   if(!total){ mostrar('carga'); return; }
-  // Etiqueta de balanza Cuora Neo: EAN13 = 20 + PLU(5) + importe(5) + DV
-  var m = /^20(\d{5})(\d{5})\d$/.exec(codigo);
-  if(m){
+  // Etiqueta de balanza Cuora Neo, igual que la caja: 20 + PLU(4) + importe(6, los dos últimos son centavos) + DV.
+  // También 21 + PLU(5) + importe(5, dos de centavos). Si ese código es el de barras de un producto, vale el producto.
+  var m = /^20(\d{4})(\d{6})\d$/.exec(codigo) || /^21(\d{5})(\d{5})\d$/.exec(codigo);
+  if(m && !buscar(codigo)){
     var pb = buscar('PLU' + parseInt(m[1],10));
     if(pb){
-      var imp = parseInt(m[2],10);
+      var imp = parseInt(m[2],10)/100;
       mostrarProducto({ean:codigo, nombre:pb.nombre, rubro:pb.rubro, cod:pb.cod,
         precio: imp || pb.precio});
       var kg = (imp && pb.precio) ? (imp/pb.precio) : 0;
@@ -722,12 +723,12 @@ try{ ultimaNube = JSON.parse(localStorage.getItem(CLAVE_NUBE) || 'null'); }catch
 function aplicarNube(prod){
   if(!prod || !indice) return;
   var porCod = Object.create(null), k;
-  for(k in indice){ var p = indice[k]; if(p && p.cod) porCod[p.cod] = p; }
+  for(k in indice){ var p = indice[k]; if(p && p.cod) (porCod[p.cod] = porCod[p.cod] || []).push(p); }   // un producto puede tener varias filas (código de barras y PLU)
   for(var cod in prod){
     var e = prod[cod]; if(!e || !e.datos) continue;
     var precio = +e.datos.precio;
     var actual = porCod[e.cod || cod];
-    if(actual){ if(precio > 0) actual.precio = precio; actual.precioEfe = +e.datos.precioEfe || 0; continue; }
+    if(actual){ for(var j=0;j<actual.length;j++){ if(precio > 0) actual[j].precio = precio; actual[j].precioEfe = +e.datos.precioEfe || 0; } continue; }
     // alta nueva con código de barras
     if(e.nuevo && e.datos.bc && precio > 0){
       var nuevo = { ean: String(e.datos.bc), nombre: e.datos.desc || 'Sin descripción', precio: precio, cod: e.cod || cod, rubro: e.datos.rubro || '' };
