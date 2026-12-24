@@ -629,9 +629,9 @@ let PRODUCTOS = [
 ];
 // Combos de oferta: se aplican solos al pasar los productos, aunque el cajero no haga nada.
 // Cada componente acepta cualquiera de sus códigos internos (ej. Coca común o sin azúcar).
-// Precio del combo según cartel (09/11/2026): $23.300 en efectivo; con débito, crédito, QR, transferencia o cuenta corriente $24.500.
+// Precio del combo según cartel (09/11/2026): $24.000 en efectivo (24/12, dictado Gustavo; antes $23.300); con débito, crédito, QR, transferencia o cuenta corriente $24.500.
 const COMBOS = [
-  {id:"FERNET-COCA", nombre:"Fernet 750 + Coca-Cola 2,25 L", precio:23300, precioLista:24500, ejemplo:false,
+  {id:"FERNET-COCA", nombre:"Fernet 750 + Coca-Cola 2,25 L", precio:24000, precioLista:24500, ejemplo:false,
    componentes:[{nombre:"Fernet 750", codigos:["4492","341298"], cant:1},{nombre:"Coca-Cola 2,25 L", codigos:["3127","3126"], cant:1}]},
   // 29/11 (dictado Gustavo): vodka Skyy, Smirnoff o Sernova + 2 Speed grandes = 10% de descuento sobre los 3 (SOLO en efectivo).
   {id:"VODKA-SPEED", nombre:"Vodka (Skyy / Smirnoff / Sernova) + 2 Speed grandes", pct:0.10, soloPagos:["Efectivo"], ejemplo:false,
