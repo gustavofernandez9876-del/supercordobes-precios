@@ -1254,6 +1254,7 @@ function renderCC(){
 function pagarCC(){
   const c = CC.find(x=>x.id===$("pgCli").value), m = Math.round(+$("pgMonto").value||0);
   if (!c){ aviso("No hay clientes con saldo."); return; }
+  if (dtoAcordado(c)){ abrirCobro(c.id); return; }   // tiene descuento acordado: se cobra por la pantalla completa
   if (m<=0){ aviso("Escribí el monto que paga."); return; }
   if (m > c.saldo){ aviso("El pago supera el saldo de "+fmt(c.saldo)+"."); return; }
   const antes = estadoCC(c);
@@ -1268,6 +1269,13 @@ function pagarCC(){
   render();
 }
 let cobCli=null, cobSel=new Set();
+// Descuento acordado por Gustavo para cancelar una cuenta (22/12). Se guarda en la cuenta: dtoCobro {pct, hasta, motivo}.
+// Vale para las boletas con fecha hasta "hasta" y solo si se pagan todas juntas; las compras posteriores van sin descuento.
+let cobAuto=false;
+function dtoAcordado(c){ const a=c&&c.dtoCobro; if(!a||!(a.pct>0)) return null; const bs=pendientes(c).filter(b=>!a.hasta||b.fecha<=a.hasta); if(!bs.length) return null;
+  const base=bs.reduce((x,b)=>x+b.deuda,0); return {bs,base,desc:Math.round(base*a.pct)/100,pct:a.pct,motivo:a.motivo||"Acordado con Gustavo"}; }
+function ponerDto(){ const a=dtoAcordado(cobCli); if(!a) return; const ps=pendientes(cobCli), todas=a.bs.every(b=>cobSel.has(ps.indexOf(b)));
+  cobAuto=todas; $("cobDTipo").value="monto"; $("cobDVal").value=todas?a.desc:""; $("cobDMot").value=todas?a.motivo:""; }
 const MEDIOS_COB=["Efectivo","Transferencia","Débito","Crédito","QR"];
 function pendientes(c){ if(!c.boletas||!c.boletas.length){ c.boletas=[]; if(c.saldo>0) c.boletas.push({tipo:"Saldo",nro:"anterior",fecha:c.desde||diaISO(new Date()),total:c.saldo,deuda:c.saldo}); } return c.boletas.filter(b=>b.deuda>0).sort((a,b)=>a.fecha.localeCompare(b.fecha)); }
 function abrirCobro(id){
@@ -1275,7 +1283,8 @@ function abrirCobro(id){
   const ps=pendientes(cobCli); cobSel=new Set(ps.map((_,i)=>i));
   $("cobCab").innerHTML=`<b>${cobCli.nombre}</b> · saldo ${fmt(cobCli.saldo)}`;
   $("cobBol").innerHTML=ps.map((b,i)=>`<label style="display:flex;gap:8px;align-items:center;padding:3px 0;border-bottom:1px solid var(--line)"><input type="checkbox" data-bi="${i}" checked> <span style="flex:1">${b.tipo==="FA"?"Fact. A":b.tipo==="FB"?"Fact. B":b.tipo} ${b.nro} · ${new Date(b.fecha+"T12:00").toLocaleDateString("es-AR")}</span><b>${fmt(b.deuda)}</b></label>`).join("");
-  $("cobDVal").value=""; $("cobDMot").value=""; $("cobPagos").innerHTML=""; filaPago("Efectivo","");
+  cobAuto=false; $("cobDTipo").value="pct"; $("cobDVal").value=""; $("cobDMot").value=""; $("cobPagos").innerHTML=""; filaPago("Efectivo","");
+  { const a=dtoAcordado(cobCli); if(a){ ponerDto(); $("cobCab").innerHTML+=`<div class="est ok" style="margin-top:6px"><b>Descuento acordado por Gustavo: ${a.pct} %</b> pagando el total de ${a.bs.length} boletas (${fmt(a.base)}). Paga <b>${fmt(a.base-a.desc)}</b>.</div>`; } }
   calcCobro(); $("cobModal").hidden=false;
 }
 function filaPago(m,v){ const d=document.createElement("div"); d.style.cssText="display:flex;gap:6px;margin:4px 0";
@@ -1297,6 +1306,7 @@ function calcCobro(){
 function registrarCobro(){
   const c=cobCli, d=datosCobro(); if($("cobOk").disabled) return;
   if(d.desc>0 && !$("cobDMot").value.trim()){ aviso("Escribí el motivo del descuento."); return; }
+  if(cobAuto && d.pag<d.aCobrar){ aviso("El descuento acordado es pagando el total ("+fmt(d.aCobrar)+"). Si paga una parte, borrá el descuento o consultá a Gustavo."); return; }
   const antes=estadoCC(c); let fondo=d.pag+d.desc; const aplic=[];
   const opTxt=d.pagos.map(p=>p.medio+" "+fmt(p.monto)).join(" + ")+(d.desc>0?` · descuento ${fmt(d.desc)} (${$("cobDMot").value.trim()})`:""), cajero=$("cajero").value.trim();
   d.sel.forEach(b=>{ if(fondo<=0) return; const x=Math.min(b.deuda,fondo); b.deuda=Math.round((b.deuda-x)*100)/100; fondo-=x; aplic.push(b.nro+(b.deuda>0?" (parcial)":""));
@@ -1314,12 +1324,12 @@ function registrarCobro(){
   aviso(c.saldo===0?(antes.bloq?"Cuenta cancelada. Quedó habilitada.":"Cuenta cancelada."):`Cobro registrado (${d.pagos.map(p=>p.medio+" "+fmt(p.monto)).join(" + ")}). Saldo ${fmt(c.saldo)}.`);
   renderCtas(); render();
 }
-$("cobBol").addEventListener("change",e=>{ const i=e.target.dataset.bi; if(i==null) return; e.target.checked?cobSel.add(+i):cobSel.delete(+i); calcCobro(); });
+$("cobBol").addEventListener("change",e=>{ const i=e.target.dataset.bi; if(i==null) return; e.target.checked?cobSel.add(+i):cobSel.delete(+i); ponerDto(); calcCobro(); });
 $("cobPagos").addEventListener("input",calcCobro); $("cobPagos").addEventListener("change",calcCobro);
 $("cobPagos").addEventListener("click",e=>{ if(e.target.classList.contains("del")){ e.target.parentElement.remove(); calcCobro(); } });
 $("cobAdd").addEventListener("click",()=>{ filaPago("Transferencia",""); });
 $("cobTodo").addEventListener("click",()=>{ const d=datosCobro(), rows=[...$("cobPagos").children]; const otros=rows.slice(1).reduce((a,r)=>a+(+r.querySelector(".cpV").value||0),0); if(rows[0]) rows[0].querySelector(".cpV").value=Math.max(0,Math.round((d.aCobrar-otros)*100)/100); calcCobro(); });
-["cobDVal","cobDTipo"].forEach(id=>$(id).addEventListener("input",calcCobro));
+["cobDVal","cobDTipo"].forEach(id=>$(id).addEventListener("input",()=>{ cobAuto=false; calcCobro(); }));
 $("cobX").addEventListener("click",()=>$("cobModal").hidden=true); $("cobCancel").addEventListener("click",()=>$("cobModal").hidden=true);
 $("cobOk").addEventListener("click",registrarCobro);
 function renderTurno(){
