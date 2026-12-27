@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Emitir comprobantes - Supercordobés</title>
+<style>
+body{font-family:system-ui,Arial,sans-serif;margin:0;background:#f4f4f1;color:#1d1d1b}main{max-width:760px;margin:0 auto;padding:18px}
+.card{background:#fff;border:1px solid #dcdcd6;border-radius:12px;padding:16px;margin:12px 0}h1{font-size:22px;margin:6px 0}h2{font-size:18px;margin:0 0 8px}
+button{font:inherit;font-weight:600;padding:12px 18px;border-radius:10px;border:0;background:#1f6f43;color:#fff;cursor:pointer}button:disabled{background:#a9a9a2;cursor:default}
+input{font:inherit;padding:11px;border:1px solid #bbb;border-radius:10px;width:220px;max-width:100%;box-sizing:border-box}
+table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:6px;border-bottom:1px solid #eee;text-align:left}.r{text-align:right;font-variant-numeric:tabular-nums}
+.ok{color:#1f6f43;font-weight:600}.mal{color:#b3261e;font-weight:600}.mut{color:#666}#msg{font-size:17px;white-space:pre-line}.tw{overflow-x:auto}
+</style></head><body><main>
+<h1>Emitir comprobantes en ARCA</h1><div id="aviso" class="mut"></div>
+<div class="card" id="login"><h2>Clave de Gustavo</h2><input id="pin" type="password" autocomplete="off" aria-label="Clave"> <button id="entrar" type="button">Entrar</button><p id="lmsg" class="mal"></p></div>
+<div id="cuerpo" hidden><div class="card"><h2 id="tit"></h2><p id="res"></p><p id="arca" class="mut">Buscando el servicio de ARCA…</p><button id="go" type="button" disabled>Emitir todo</button><p id="msg" role="status"></p></div>
+<div class="card tw"><table><thead><tr><th>Comprobante</th><th>Anula</th><th class="r">Importe</th><th>Estado</th></tr></thead><tbody id="tb"></tbody></table></div></div>
+</main><script>
+"use strict";
+// Emite en ARCA (servicio local 127.0.0.1:8765) un lote preparado en emisiones/<id>: primero las notas de crédito, después la factura.
+// Cada paso se reserva en la nube ANTES de pedir el CAE (con ETag). Si la respuesta se pierde se compara el último número autorizado: nunca se repite a ciegas.
+const PRUEBA=/[?&]prueba\b/.test(location.search), FB="https://supercordobes-322f9-default-rtdb.firebaseio.com/"+(PRUEBA?"prueba_sc":"sc_b7Kq29xLmZ");
+const ARCA="http://127.0.0.1:8765", CUIT="20216950306", HASH="2b913d70011050f7844bfabe88c26a86e05ca2c6ed1a1a3181e8e3084bd06070";
+const $=i=>document.getElementById(i), fmt=n=>"$ "+(+n||0).toLocaleString("es-AR"), esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])), z=(n,l)=>String(n).padStart(l,"0");
+let ID="",L=null,R={},corriendo=false;
+async function fb(p,o){ const r=await fetch(FB+"/"+p+".json",Object.assign({cache:"no-store"},o)); if(!r.ok){ const e=new Error("La nube respondió "+r.status); e.status=r.status; throw e; } return r.json(); }
+async function fbPut(p,v){ let u; for(let i=0;i<6;i++){ try{ return await fb(p,{method:"PUT",body:JSON.stringify(v)}); }catch(e){ u=e; await new Promise(s=>setTimeout(s,1500*(i+1))); } } throw u; }
+async function arca(p,o){ return (await fetch(ARCA+p,o)).json(); }
+async function ultimo(t){ const j=await arca(`/ultimo?pv=${L.pv}&tipo=${t}`); if(!j.ok||!Number.isInteger(+j.nro)) throw new Error("ARCA no contestó el último número: "+(j.error||"")); return +j.nro; }
+const pasos=()=>[...L.notas.map((n,i)=>({k:"n"+z(i,2),tipo:8,d:n})),{k:"fa",tipo:1,d:L.factura}];
+const loc=k=>"emi:"+(PRUEBA?"p:":"")+ID+":"+k;
+function pinta(){ $("tb").innerHTML=pasos().map(p=>{ const r=R[p.k]||{}; const e=r.estado==="ok"?`<span class="ok">✓ ${z(r.r.pv,4)}-${z(r.r.nro,8)}</span>`:r.estado==="rechazado"?`<span class="mal">Rechazada: ${esc(r.error)}</span>`:r.estado==="enviando"?`<span class="mal">Enviada, sin confirmar</span>`:`<span class="mut">Falta</span>`;
+  return `<tr><td>${p.tipo===8?"Nota de crédito B":"<b>Factura A</b>"}</td><td>${p.tipo===8?"FB "+z(p.d.asoc.pv,4)+"-"+z(p.d.asoc.nro,8):""}</td><td class="r">${fmt(p.d.total)}</td><td>${e}</td></tr>`; }).join(""); }
+const hechos=()=>pasos().filter(p=>(R[p.k]||{}).estado==="ok").length;
+function payload(p){ const o={pv:L.pv,tipo:p.tipo,docTipo:p.tipo===1?80:99,docNro:p.tipo===1?L.cliente.cuit:0,condIva:p.tipo===1?1:5,total:p.d.total,items:p.d.items.map(i=>({importe:i.importe,iva:i.iva}))};
+  if(p.tipo===8){ const a={tipo:p.d.asoc.tipo,pv:p.d.asoc.pv,nro:p.d.asoc.nro,cuit:CUIT,fecha:p.d.asoc.fecha}; o.asoc=a; o.cbtesAsoc=[a]; } return o; }
+function venta(p,x){ const a=x.r,f=String(a.fecha),dia=`${f.slice(0,4)}-${f.slice(4,6)}-${f.slice(6,8)}`,h=new Date(x.ts),nc=p.tipo===8;
+  const v={id:nc?`claude-nc-${z(L.pv,4)}-${a.nro}`:`claude-barbosa-fa-${z(L.pv,4)}-${a.nro}`,dia,fecha:`${f.slice(6,8)}/${f.slice(4,6)}/${f.slice(0,4)}`,hora:h.toTimeString().slice(0,8),ts:x.ts,turno:"Mañana",caja:"Claude (nube)",cajero:"Gustavo",cliente:"",clienteFA:L.cliente,pago:"Cuenta corriente",total:p.d.total,arca:a};
+  if(nc) Object.assign(v,{nc:true,comp:"Nota de crédito B",nro:`NCB-${z(L.pv,4)}-${a.nro}`,ref:p.d.nroCaja,devuelveStock:true,autorizo:"Gustavo",motivo:"Cliente Responsable Inscripto: corresponde Factura A",asoc:payload(p).asoc,items:p.d.items.map((i,n)=>({idx:n,cod:i.cod,desc:i.desc,q:i.q,importe:i.importe})),obs:`Anula la Factura B ${z(p.d.asoc.pv,4)}-${z(p.d.asoc.nro,8)} (${p.d.caja} #${p.d.nroCaja}, ${p.d.dia}) para rehacerla en Factura A. CAE ${a.cae}. Pedida por Gustavo.`});
+  else Object.assign(v,{comp:"Factura A",nro:`FA-${z(L.pv,4)}-${a.nro}`,items:p.d.items.map(i=>({cod:i.cod,desc:i.desc,q:i.q,importe:i.importe,lista:i.importe})),obs:`${L.obs} CAE ${a.cae}.`});
+  return v; }
+async function cerrarPaso(p,x){ if(!x.venta){ const v=venta(p,x); await fbPut(`dias/${v.dia}/ventas/${v.id}`,v); x.venta=v.id; await fbPut(`emisiones/${ID}/res/${p.k}`,x); } R[p.k]=x; pinta(); }
+async function paso(p){
+  const ruta=`emisiones/${ID}/res/${p.k}`, g=await fetch(FB+"/"+ruta+".json",{headers:{"X-Firebase-ETag":"true"},cache:"no-store"}); if(!g.ok) throw new Error("La nube respondió "+g.status);
+  const et=g.headers.get("ETag"); let x=await g.json();
+  if((!x||x.estado!=="ok")){ let b=null; try{ b=JSON.parse(localStorage.getItem(loc(p.k))||"null"); }catch(e){} if(b&&b.estado==="ok"){ await fbPut(ruta,b); x=b; } }
+  if(x&&x.estado==="ok") return cerrarPaso(p,x);
+  const u=await ultimo(p.tipo);
+  if(x&&x.estado==="enviando"&&u>=x.esperado){ R[p.k]=x; pinta(); throw new Error(`Este comprobante (${fmt(p.d.total)}) se mandó y ARCA pudo haberlo autorizado con el número ${x.esperado}, pero la respuesta se perdió. NO lo repitas: avisale a Claude.`); }
+  if(!et) throw new Error("No pude reservar el paso en la nube."); 
+  x={estado:"enviando",esperado:u+1,tipo:p.tipo,total:p.d.total,ts:Date.now()};
+  const c=await fetch(FB+"/"+ruta+".json",{method:"PUT",headers:{"if-match":et},body:JSON.stringify(x)});
+  if(c.status===412) throw new Error("Hay otra ventana emitiendo lo mismo. Dejá una sola abierta."); if(!c.ok) throw new Error("La nube respondió "+c.status);
+  R[p.k]=x; pinta();
+  let j; try{ j=await arca("/cae",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload(p))}); }catch(e){ throw new Error("Se cortó la conexión con el servicio de ARCA. Fijate que la ventana siga abierta y tocá «Seguir»."); }
+  if(j.ok&&j.r&&j.r.cae){ x=Object.assign({},x,{estado:"ok",r:j.r}); try{ localStorage.setItem(loc(p.k),JSON.stringify(x)); }catch(e){} await fbPut(ruta,x); return cerrarPaso(p,x); }
+  if(j.r&&j.r.resultado==="R"){ x=Object.assign({},x,{estado:"rechazado",error:[...[].concat(j.r.errores||[]),...[].concat(j.r.obs||[])].join(" | ")||"sin detalle"}); await fbPut(ruta,x); R[p.k]=x; pinta(); throw new Error("ARCA rechazó el comprobante: "+x.error); }
+  throw new Error("ARCA respondió con error: "+(j.error||[].concat((j.r&&j.r.errores)||[]).join(" | ")||"sin detalle")+". Esperá un minuto y tocá «Seguir».");
+}
+async function emitir(){
+  if(corriendo) return; corriendo=true; $("go").disabled=true; $("msg").className="";
+  try{
+    const e=await arca("/estado"); if(!e.ok||String(e.cuit)!==CUIT) throw new Error("El servicio de ARCA no está listo: "+(e.error||"")); if(!PRUEBA&&!e.produccion) throw new Error("El servicio de ARCA está en modo de prueba.");
+    R=(await fb(`emisiones/${ID}/res`))||{};
+    if(!Object.keys(R).length){ // primera vez: nadie más tiene que haberlas hecho
+      const u8=await ultimo(8),u1=await ultimo(1); if(u8!==L.ultimos.t8||u1!==L.ultimos.t1) throw new Error(`Los últimos números de ARCA no son los esperados (nota de crédito ${u8}, factura ${u1}). Puede que ya se hayan emitido desde otro lado. No hice nada: avisale a Claude.`); }
+    const P=pasos(); for(const p of P){ $("msg").textContent=`Emitiendo ${hechos()+1>P.length?P.length:hechos()+1} de ${P.length}… no cierres esta ventana.`; await paso(p); }
+    await fbPut(`emisiones/${ID}/estado`,"EMITIDO"); L.estado="EMITIDO"; fin();
+  }catch(e){ $("msg").className="mal"; $("msg").textContent=(e instanceof TypeError?"No hay conexión con el servicio de ARCA o con internet. Revisá y tocá «Seguir».":e.message); $("go").textContent="Seguir"; $("go").disabled=false; }
+  corriendo=false; }
+function fin(){ const f=R.fa.r; $("go").hidden=true; $("msg").className="ok"; $("msg").textContent=`✓ Listo: ${L.notas.length} notas de crédito y la Factura A ${z(f.pv,4)}-${z(f.nro,8)} por ${fmt(f.total)}.\nCAE ${f.cae}. Avisale a Claude que ya está para que te pase el PDF.`; }
+async function abrir(){
+  $("login").hidden=true; $("cuerpo").hidden=false;
+  try{ const t=(await fb("emisiones"))||{}; const q=new URLSearchParams(location.search).get("id"); ID=q&&t[q]?q:(Object.keys(t).find(k=>t[k].estado!=="EMITIDO")||Object.keys(t).pop()||"");
+    if(!ID){ $("tit").textContent="No hay nada para emitir."; $("arca").textContent=""; return; }
+    L=t[ID]; R=L.res||{}; $("tit").textContent=L.titulo; $("res").textContent=`${L.notas.length} notas de crédito B por ${fmt(L.notas.reduce((a,n)=>a+n.total,0))} y una Factura A por ${fmt(L.factura.total)}.`; pinta();
+    if(L.estado==="EMITIDO"){ $("arca").textContent=""; fin(); return; } if(hechos()||Object.keys(R).length) $("go").textContent="Seguir"; ver();
+  }catch(e){ $("msg").className="mal"; $("msg").textContent=e.message; } }
+async function ver(){ if(corriendo||L.estado==="EMITIDO") return; try{ const e=await arca("/estado"); if(!e.ok) throw new Error(e.error); $("arca").innerHTML='<span class="ok">✓ Servicio de ARCA conectado</span>'; $("go").disabled=false; }catch(e){ $("arca").innerHTML='<span class="mal">No encuentro el servicio de ARCA en esta computadora.</span> Abrí INICIAR_SERVICIO_ARCA.bat (y si el navegador pide permiso para la red local, aceptalo).'; if(!corriendo) $("go").disabled=true; setTimeout(ver,4000); } }
+async function entrar(){ const n=$("pin").value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]/g,""); $("pin").value=""; const h=[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(n)))].map(x=>x.toString(16).padStart(2,"0")).join("");
+  if(h===HASH||(PRUEBA&&n==="prueba1234")) abrir(); else $("lmsg").textContent="Clave incorrecta"; }
+$("entrar").onclick=entrar; $("pin").onkeydown=e=>{ if(e.key==="Enter") entrar(); }; $("go").onclick=emitir; if(PRUEBA) $("aviso").innerHTML='<b class="mal">MODO PRUEBA</b>';
+addEventListener("beforeunload",e=>{ if(corriendo) e.preventDefault(); });
+</script></body></html>
