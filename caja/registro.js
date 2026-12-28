@@ -28,7 +28,7 @@ const diaDe = o => o.dia || dmy2iso(o.fecha) || (o.ts?diaISO(o.ts):diaISO(new Da
 // ---------- 1. Cola de envío ----------
 // Para ventas, cobros y cierres solo se guarda la referencia (el dato ya está en esta compu):
 // así la cola no ocupa espacio. Para el resto se guarda el registro completo.
-const GRANDES = {ventas:()=>ventas, cobros:()=>cobros, cierres:()=>cierres};
+const GRANDES = {ventas:()=>ventas, cobros:()=>cobros, cierres:()=>cierres, facturasCobro:()=>FC};
 let COLA = ls("cajaFBQ", []);
 const guardarCola = ()=>lsW("cajaFBQ", COLA);
 function encolar(tipo, obj){

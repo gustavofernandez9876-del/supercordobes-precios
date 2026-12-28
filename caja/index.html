@@ -452,6 +452,13 @@ table.lt tbody tr:hover,table.lt tbody tr.sel{background:var(--soft)}
     <div class="cclist num" id="ctaList" style="max-height:55vh;overflow:auto"></div>
   </div>
 </div>
+<div class="modal" id="envModal" hidden>
+  <div class="ticket" role="alertdialog" aria-labelledby="envTit" aria-describedby="envTxt" style="max-width:420px">
+    <h3 id="envTit">Envase: remito aparte</h3>
+    <p id="envTxt" style="font-size:16px;line-height:1.4"></p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" type="button" id="envOk" style="flex:1">Entendido</button><button class="btn" type="button" id="envHacer" style="flex:1">Hacer el remito del envase</button></div>
+  </div>
+</div>
 <div class="modal" id="cobModal" hidden>
   <div class="ticket ci" role="dialog" aria-labelledby="cobTit" style="max-width:560px;width:100%">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 id="cobTit">Cobrar cuenta corriente</h3><button class="del" id="cobX" type="button" aria-label="Cerrar">×</button></div>
@@ -463,6 +470,12 @@ table.lt tbody tr:hover,table.lt tbody tr.sel{background:var(--soft)}
     <div class="label" style="margin-top:10px">Cómo paga (puede combinar medios)</div>
     <div id="cobPagos"></div>
     <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"><button class="btn" type="button" id="cobAdd">+ Otro medio</button><button class="btn" type="button" id="cobTodo">Paga todo</button></div>
+    <div id="cobCompBox" hidden>
+      <div class="label" style="margin-top:10px">Comprobante de este cobro</div>
+      <div class="chips" id="cobComps" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+      <div id="cobCliBox" hidden style="margin-top:6px"><div id="cobCliSel"></div><input id="cobCliBus" type="text" placeholder="Buscar cliente: nombre, CUIT o DNI" aria-label="Cliente de la factura" style="width:100%"><div class="fares" id="cobCliRes"></div></div>
+      <div id="cobCompMsg" class="hint" style="margin-top:4px"></div>
+    </div>
     <div id="cobRes" class="est ok" style="margin-top:10px;font-size:14px"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px"><button class="btn" type="button" id="cobCancel">Cancelar</button><button class="btn primary" type="button" id="cobOk">Registrar cobro</button></div>
   </div>
@@ -724,6 +737,7 @@ const fmtQ = (q,p) => (p.fv||p.kg) ? q.toLocaleString("es-AR",{maximumFractionDi
 const norm = s => s.normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
 
 let carrito = [];  // {p, q}
+let compAntes = null;   // comprobante que estaba elegido antes de quedar fijo en remito (cuenta corriente o envase)
 let pago = "Efectivo", comp = "Factura B", ultimo = null, nro = 1;
 // Arranque real del sistema (08/11/2026): borra una sola vez, en cada máquina, las ventas, cobros y cierres de práctica.
 try{ if(localStorage.getItem("cajaInicio")!=="2026-11-08"){ ["cajaVentas","cajaCobrosCC","cajaCierres","cajaPend"].forEach(k=>localStorage.removeItem(k)); localStorage.setItem("cajaInicio","2026-11-08"); } }catch(e){}
@@ -1008,6 +1022,7 @@ function elegirUnidad(){
 }
 function agregar(texto){
   let t = texto.trim(), q = 1;
+  if (hayEnvase() && !/^([\d.,]+\s*\*\s*)?(25[12]|(DEV(OLUCION|OLUCIÓN)?\.?\s*|-\s*)?ENVASES?)$/i.test(t)){ if (t) cartelEnvase("mezcla"); return false; }
   if (/^0?2050100002044$/.test(t)){ etiqUnidadTs=Date.now(); elegirUnidad(); return false; }
   { const tt=t; if (!porBarra.get(tt)) { const e=leerEtiqueta(tt); if (e) return agregarEtiqueta(e); } }
   const m = t.match(/^([\d.,]+)\s*\*\s*(.+)$/);
@@ -1021,6 +1036,7 @@ function agregar(texto){
   if (t==="251") t="ENVASE"; else if (t==="252") t="DEVOLUCION ENVASE"; else if (t==="253") t="RECARGA";
   if (/^(DEV(OLUCION|OLUCIÓN)?\.?\s*|-\s*)?ENVASES?$/i.test(t)){   // Envase: se cobra $5.000 si no trae el envase; "devolucion envase" reintegra $5.000. Sin descuentos.
     const dev=/^(DEV|-)/i.test(t);
+    if (!dev && !(comp==="Remito interno" && carrito.every(l=>l.p.rubro==="ENVASES"))){ cartelEnvase("", (q!==1?q+"*":"")+"251"); return false; }   // 28/12: el envase no entra en el ticket
     const p={cod:dev?"ENVDEV":"ENVASE",bc:"",plu:"",desc:dev?"DEVOLUCION ENVASE":"ENVASE (DEPOSITO)",rubro:"ENVASES",marca:"",empresa:"",precio:dev?-5000:5000,iva:0,efe:false,sinDto:true};
     carrito.push({p,q}); ultimo=p; render(p); $("scan").value=""; return true;
   }
@@ -1082,6 +1098,7 @@ function render(flash){
   }).reverse().join("");   // lo último que se pasa queda arriba
   if (__foco){ const el=$(__foco.id); if(el){ el.focus(); try{ el.setSelectionRange(__foco.s,__foco.e); }catch(e){} } }
 
+  forzarRemito();
   const ccSplit = $("spOn").checked && pago!=="Cuenta corriente" && $("spMed2").value==="Cuenta corriente";
   if ((pago==="Cuenta corriente" || ccSplit) && faCli){ let cf=ccPorCli(faCli); if(!cf){ cf={id:"fa"+faCli.cod, nombre:faCli.razon, tel:faCli.cel||faCli.tel||"", saldo:0, desde:null, boletas:[], movs:[], cliCod:faCli.cod, autorizada:teniaCC(faCli.razon)?true:false, pedida:new Date().toISOString(), pidio:$("cajero").value.trim()}; CC.push(cf); guardarCC(); try{window.__syncCC&&window.__syncCC();}catch(e){} } ccSel=cf.id; }
   const t = totalesPago();
@@ -1124,7 +1141,8 @@ function render(flash){
   const paga = +$("paga").value||0; $("vuelto").textContent = fmt(Math.max(0,paga-t.total));
 
   $("pagos").innerHTML = PAGOS.map(x=>`<button type="button" class="chip" data-pago="${x}" aria-pressed="${x===pago}">${x}</button>`).join("");
-  $("comps").innerHTML = COMPS.map(x=>`<button type="button" class="chip" data-comp="${x}" aria-pressed="${x===comp}">${x}</button>`).join("");
+  const fijo = remitoFijo();
+  $("comps").innerHTML = COMPS.map(x=>`<button type="button" class="chip" data-comp="${x}" aria-pressed="${x===comp}"${fijo&&x!=="Remito interno"?' disabled style="opacity:.45"':""}>${x}</button>`).join("")+(fijo?`<div class="hint" id="remFijo" style="flex-basis:100%">${fijo}</div>`:"");
   renderCliente(t); renderTurno();
 }
 
@@ -1140,6 +1158,23 @@ function renderCliente(t){
   $("cliTotal").textContent = fmt(t.total);
 }
 
+// 28/12 (Gustavo): lo que va a cuenta corriente sale siempre como remito; el comprobante (remito, Factura B o A) se elige cuando el cliente paga.
+// Los envases (251) van siempre en un remito aparte.
+const hayEnvase=()=>carrito.some(l=>l.p.cod==="ENVASE");
+function remitoFijo(){ return pago==="Cuenta corriente" ? "Cuenta corriente: sale como remito. La factura se elige cuando el cliente paga." : hayEnvase() ? "Los envases van en remito." : ""; }
+function forzarRemito(){
+  if (remitoFijo()){ if (comp!=="Remito interno"){ compAntes=comp; comp="Remito interno"; } }
+  else if (compAntes){ comp=compAntes; compAntes=null; } }
+let envTxt="251";
+function cartelEnvase(motivo, txt){
+  envTxt=txt||"251"; $("scan").value=""; $("sugg").hidden=true;
+  $("envTxt").innerHTML = motivo==="mezcla" ? "Este remito es <b>solo de envases</b>. Cobralo primero y después pasá los productos en otra venta."
+    : carrito.length ? "El envase no va en este ticket: <b>hay que hacer un remito aparte</b>. Terminá esta venta (o pasá a la otra venta) y después hacé el remito del envase."
+    : "El envase no va en el ticket: <b>hay que hacer un remito aparte</b>.";
+  $("envHacer").hidden = motivo==="mezcla" || carrito.length>0;
+  $("envModal").hidden=false; $("envOk").focus(); }
+$("envOk").addEventListener("click",()=>{ $("envModal").hidden=true; $("scan").focus(); });
+$("envHacer").addEventListener("click",()=>{ $("envModal").hidden=true; comp="Remito interno"; compAntes=null; agregar(envTxt); $("scan").focus(); });
 let cobros = [];
 try { cobros = JSON.parse(localStorage.getItem("cajaCobrosCC")||"[]"); } catch(e) {}
 const normN = x => (x||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toUpperCase().replace(/[^A-Z0-9 ]/g," ").split(/\s+/).filter(w=>w.length>1).sort().join(" ");
@@ -1195,9 +1230,9 @@ function detalleCta(c){
   const vs=ventas.filter(v=>v.cliente===c.nombre).slice().reverse();
   const movs=(c.movs||[]).slice().reverse();
   const cab=`<div class="est ${e.cls}" style="margin:6px 0"><b>Saldo: ${fmt(c.saldo)}</b>${c.saldo>0&&c.desde?` · debe desde ${new Date(c.desde+"T12:00").toLocaleDateString("es-AR")} · ${e.bloq?"CORTADA hace "+(e.dias-30)+" días":e.txt}`:" · sin deuda"}</div>`;
-  const fxb=(c.boletas||[]).filter(b=>b.deuda>0).slice().reverse().map(b=>`<div data-ccb="${escH(c.id)}|${escH(b.nro)}" title="Doble clic para ver la boleta" style="display:block;border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin:4px 0;cursor:pointer"><div style="display:flex;justify-content:space-between;border:0;padding:0"><b>${b.tipo==="FA"?"Factura A":b.tipo==="FB"?"Factura B":"Caja"} ${b.nro} · ${new Date(b.fecha+"T12:00").toLocaleDateString("es-AR")}</b><b>${fmt(b.deuda)}</b></div><small>${b.deuda<b.total?`Total ${fmt(b.total)} · pagado ${fmt(b.total-b.deuda)} · `:""}${diasDesde(b.fecha)+1} días</small>${(b.pagos||[]).map(p=>`<div style="font-size:12px;border:0;padding:1px 0;color:var(--accent)">Pago ${p.fecha} ${p.hora||""}: ${fmt(p.aplicado)} · ${p.detalle}${p.cajero?" · "+p.cajero:""}</div>`).join("")}</div>`).join("");
+  const fxb=(c.boletas||[]).filter(b=>b.deuda>0).slice().reverse().map(b=>`<div data-ccb="${escH(c.id)}|${escH(b.nro)}" title="Doble clic para ver la boleta" style="display:block;border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin:4px 0;cursor:pointer"><div style="display:flex;justify-content:space-between;border:0;padding:0"><b>${b.tipo==="FA"?"Factura A":b.tipo==="FB"?"Factura B":b.comp||"Caja"} ${b.nro} · ${new Date(b.fecha+"T12:00").toLocaleDateString("es-AR")}</b><b>${fmt(b.deuda)}</b></div><small>${b.deuda<b.total?`Total ${fmt(b.total)} · pagado ${fmt(b.total-b.deuda)} · `:""}${diasDesde(b.fecha)+1} días</small>${(b.pagos||[]).map(p=>`<div style="font-size:12px;border:0;padding:1px 0;color:var(--accent)">Pago ${p.fecha} ${p.hora||""}: ${fmt(p.aplicado)} · ${p.detalle}${p.cajero?" · "+p.cajero:""}</div>`).join("")}</div>`).join("");
   const pagadas=(c.boletas||[]).filter(b=>b.deuda<=0).slice().reverse();
-  const hist=pagadas.length?`<div style="font-weight:700;margin-top:8px;border:0">Boletas pagadas (${pagadas.length})</div>`+pagadas.map(b=>`<div data-ccb="${escH(c.id)}|${escH(b.nro)}" title="Doble clic para ver la boleta" style="cursor:pointer;display:block;border:1px dashed var(--line);border-radius:8px;padding:6px 8px;margin:4px 0;opacity:.9"><div style="display:flex;justify-content:space-between;border:0;padding:0"><span><b>${b.tipo==="FA"?"Factura A":b.tipo==="FB"?"Factura B":b.tipo} ${b.nro}</b> · ${new Date(b.fecha+"T12:00").toLocaleDateString("es-AR")}</span><b>${fmt(b.total)}</b></div><small style="color:var(--accent)">PAGADA ${b.pagada===true?"":(b.pagada||"")}</small>${(b.pagos||[]).map(p=>`<div style="font-size:12px;border:0;padding:1px 0">Pago ${p.fecha} ${p.hora||""}: ${fmt(p.aplicado)} · ${p.detalle}${p.cajero?" · "+p.cajero:""}</div>`).join("")}</div>`).join(""):"";
+  const hist=pagadas.length?`<div style="font-weight:700;margin-top:8px;border:0">Boletas pagadas (${pagadas.length})</div>`+pagadas.map(b=>`<div data-ccb="${escH(c.id)}|${escH(b.nro)}" title="Doble clic para ver la boleta" style="cursor:pointer;display:block;border:1px dashed var(--line);border-radius:8px;padding:6px 8px;margin:4px 0;opacity:.9"><div style="display:flex;justify-content:space-between;border:0;padding:0"><span><b>${b.tipo==="FA"?"Factura A":b.tipo==="FB"?"Factura B":b.comp||b.tipo} ${b.nro}</b> · ${new Date(b.fecha+"T12:00").toLocaleDateString("es-AR")}</span><b>${fmt(b.total)}</b></div><small style="color:var(--accent)">PAGADA ${b.pagada===true?"":(b.pagada||"")}</small>${(b.pagos||[]).map(p=>`<div style="font-size:12px;border:0;padding:1px 0">Pago ${p.fecha} ${p.hora||""}: ${fmt(p.aplicado)} · ${p.detalle}${p.cajero?" · "+p.cajero:""}</div>`).join("")}</div>`).join(""):"";
   const bol0=vs.length?vs.map(v=>`<div style="display:block;border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin:4px 0"><div style="display:flex;justify-content:space-between"><b>${v.nc?"Nota de crédito":"Boleta"} #${v.nro} · ${v.fecha} ${v.hora.slice(0,5)}</b><b>${fmt(v.total)}</b></div><small>${v.comp} · ${v.cajero} · ${v.caja}</small>${(v.items||[]).map(i=>`<div style="display:flex;justify-content:space-between;font-size:12px;border:0;padding:1px 0"><span>${i.q} × ${i.desc}</span><span>${fmt(i.importe)}</span></div>`).join("")}</div>`).join(""):'<div style="display:block;color:var(--muted)">No hay boletas sacadas desde esta caja (el saldo viene de Flexxus).</div>';
   const mv=movs.map(m=>`<div style="font-size:12px;padding:2px 0"><span>${new Date(m.fecha+"T12:00").toLocaleDateString("es-AR")} · ${m.tipo}${m.venta?" #"+m.venta:""}${m.medio?" ("+m.medio+")":""}</span><span>${m.monto<0?"−":""}${fmt(Math.abs(m.monto))}</span></div>`).join("");
   const bol=fxb||'<div style="display:block;color:var(--muted)">No tiene boletas impagas.</div>';
@@ -1223,7 +1258,7 @@ function imprimirBoletasCC(c){
   const bs=(c.boletas||[]).filter(b=>b.deuda>0);
   const h=`<html><head><meta charset="utf-8"><style>@page{size:58mm auto;margin:0}body{font-family:Arial,sans-serif;font-size:11px;width:44mm;margin:0 0 0 1mm;overflow-wrap:anywhere}.c{text-align:center}.r{display:flex;justify-content:space-between;gap:4px}.t{font-size:14px;font-weight:bold}.s{font-size:10px}hr{border:0;border-top:1px dashed #000}</style></head><body>
   <div class="c t">SUPERCORDOBES</div><div class="c">Cuenta corriente</div><hr><div><b>${esc(c.nombre)}</b></div><div class="s">Impreso ${hoy()} ${hora().slice(0,5)}</div><hr>
-  ${bs.map(b=>`<div class="r"><span>${b.tipo==="FA"?"Factura A":b.tipo==="FB"?"Factura B":"Caja"} ${esc(b.nro)}</span><span>${fmt(b.deuda)}</span></div><div class="s">${new Date(b.fecha+"T12:00").toLocaleDateString("es-AR")}${b.deuda<b.total?" · total "+fmt(b.total)+" · pagado "+fmt(b.total-b.deuda):""}</div>`).join("")}
+  ${bs.map(b=>`<div class="r"><span>${b.tipo==="FA"?"Factura A":b.tipo==="FB"?"Factura B":b.comp||"Caja"} ${esc(b.nro)}</span><span>${fmt(b.deuda)}</span></div><div class="s">${new Date(b.fecha+"T12:00").toLocaleDateString("es-AR")}${b.deuda<b.total?" · total "+fmt(b.total)+" · pagado "+fmt(b.total-b.deuda):""}</div>`).join("")}
   ${bs.length?"":`<div class="s">Movimientos:</div>`+(c.movs||[]).slice(-15).map(m=>`<div class="r s"><span>${new Date(m.fecha+"T12:00").toLocaleDateString("es-AR")} ${esc(m.tipo)}</span><span>${m.monto<0?"-":""}${fmt(Math.abs(m.monto))}</span></div>`).join("")+(c.desde?`<div class="s">Debe desde ${new Date(c.desde+"T12:00").toLocaleDateString("es-AR")}</div>`:"")}
   <hr><div class="r t"><span>SALDO</span><span>${fmt(c.saldo)}</span></div><div class="s">${bs.length} boletas adeudadas</div><br></body></html>`;
   let f=document.getElementById("printFrame"); if(f) f.remove();
@@ -1257,6 +1292,8 @@ function pagarCC(){
   if (dtoAcordado(c)){ abrirCobro(c.id); return; }   // tiene descuento acordado: se cobra por la pantalla completa
   if (m<=0){ aviso("Escribí el monto que paga."); return; }
   if (m > c.saldo){ aviso("El pago supera el saldo de "+fmt(c.saldo)+"."); return; }
+  // 28/12: el cobro rápido abre la pantalla completa con el monto puesto, porque hay que elegir el comprobante.
+  if (pendientes(c).some(b=>b.tipo==="Caja")){ abrirCobro(c.id); $("cobPagos").innerHTML=""; filaPago($("pgMedio").value, m); $("pgMonto").value=""; calcCobro(); return; }
   const antes = estadoCC(c);
   { let r=m; pendientes(c).forEach(b=>{ if(r<=0) return; const x=Math.min(b.deuda,r); b.deuda=Math.round((b.deuda-x)*100)/100; r-=x; (b.pagos=b.pagos||[]).push({fecha:hoy(),hora:new Date().toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit",hour12:false}),aplicado:x,detalle:$("pgMedio").value+" "+fmt(m),cajero:$("cajero").value.trim()}); if(b.deuda===0) b.pagada=hoy(); }); }
   c.saldo -= m; c.movs.push({fecha:diaISO(new Date()), tipo:"Pago", monto:-m, medio:$("pgMedio").value});
@@ -1282,11 +1319,94 @@ function abrirCobro(id){
   cobCli=CC.find(x=>x.id===id); if(!cobCli) return;
   const ps=pendientes(cobCli); cobSel=new Set(ps.map((_,i)=>i));
   $("cobCab").innerHTML=`<b>${cobCli.nombre}</b> · saldo ${fmt(cobCli.saldo)}`;
-  $("cobBol").innerHTML=ps.map((b,i)=>`<label style="display:flex;gap:8px;align-items:center;padding:3px 0;border-bottom:1px solid var(--line)"><input type="checkbox" data-bi="${i}" checked> <span style="flex:1">${b.tipo==="FA"?"Fact. A":b.tipo==="FB"?"Fact. B":b.tipo} ${b.nro} · ${new Date(b.fecha+"T12:00").toLocaleDateString("es-AR")}</span><b>${fmt(b.deuda)}</b></label>`).join("");
+  $("cobBol").innerHTML=ps.map((b,i)=>`<label style="display:flex;gap:8px;align-items:center;padding:3px 0;border-bottom:1px solid var(--line)"><input type="checkbox" data-bi="${i}" checked> <span style="flex:1">${b.tipo==="FA"?"Fact. A":b.tipo==="FB"?"Fact. B":b.comp||b.tipo} ${b.nro} <small data-bs="${i}" style="color:var(--muted)"></small> · ${new Date(b.fecha+"T12:00").toLocaleDateString("es-AR")}</span><b>${fmt(b.deuda)}</b></label>`).join("");
   cobAuto=false; $("cobDTipo").value="pct"; $("cobDVal").value=""; $("cobDMot").value=""; $("cobPagos").innerHTML=""; filaPago("Efectivo","");
   { const a=dtoAcordado(cobCli); if(a){ ponerDto(); $("cobCab").innerHTML+=`<div class="est ok" style="margin-top:6px"><b>Descuento acordado por Gustavo: ${a.pct} %</b> pagando el total de ${a.bs.length} boletas (${fmt(a.base)}). Paga <b>${fmt(a.base-a.desc)}</b>.</div>`; } }
-  calcCobro(); $("cobModal").hidden=false;
+  cobComp=""; cobFac=clienteDeCC(cobCli); $("cobCliBus").value=""; $("cobCliRes").innerHTML="";
+  calcCobro(); $("cobModal").hidden=false; verRemitos(cobCli);
 }
+// ===== Comprobante del cobro (28/12): los remitos de cuenta corriente se facturan al pagarlos =====
+let cobComp="", cobFac=null, cobEst=new Map(), cobVuelta=0;   // cobEst: boleta → {t:"rem",v} | {t:"fact"} | {t:"nose"} | {t:"busca"}
+let FC=[]; try{ FC=JSON.parse(localStorage.getItem("cajaFacCob")||"[]")||[]; }catch(e){}   // facturas hechas al cobrar (NO son ventas: la venta y el stock ya se contaron con el remito)
+function guardarFC(){ const lim=Date.now()-VENTAS_DIAS*864e5; for(let i=FC.length-1;i>=0;i--) if((FC[i].ts||0)<lim && !(FC[i].arca&&FC[i].arca.pendiente)) FC.splice(i,1); lsSet("cajaFacCob",FC); }
+function clienteDeCC(c){ const m=/^f[xa](.+)$/.exec(c.id||""), cod=c.cliCod||(m?m[1]:""); const x=cod&&CLIENTES_RI.find(k=>k.cod===cod);
+  const pal=norm(c.nombre).split(/\s+/).filter(w=>w.length>2);
+  if (x && pal.some(w=>norm(x.razon).split(/\s+/).includes(w))) return x;
+  return CLIENTES_RI.find(k=>normN(k.razon)===normN(c.nombre))||null; }
+const puedeA=c=>!!c && /Responsable Inscripto|Monotribut/.test(c.cond||"") && cuitValido(c.cuit||"");
+const estVenta=v=>({t:v.comp==="Remito interno" && !(v.arca&&v.arca.cae) ? "rem" : "fact", v});
+async function verRemitos(c){
+  const vuelta=++cobVuelta, bs=pendientes(c); cobEst=new Map(); const porDia={};
+  bs.forEach(b=>{ if (b.tipo!=="Caja"){ cobEst.set(b,{t:/^F[AB]$|^Factura/.test(b.tipo)?"fact":"nose"}); return; }
+    const l=b.vid && ventas.find(v=>v.id===b.vid); if (l) return cobEst.set(b,estVenta(l));
+    cobEst.set(b,{t:"busca"}); (porDia[b.dia||b.fecha]=porDia[b.dia||b.fecha]||[]).push(b); });
+  pintarComp();
+  await Promise.all(Object.keys(porDia).map(async d=>{ let dia=null;
+    const esta=(v,b)=>v && String(v.nro)===String(b.nro).replace("#","") && v.cliente===c.nombre && !v.nc;
+    for (const b of porDia[d]){ let e={t:"nose",red:true};
+      try{ let v=null;
+        if (b.vid){ const r=await fetch(`${FB_URL}/${FB_K}/dias/${d}/ventas/${encodeURIComponent(b.vid)}.json`,{cache:"no-store"}); if(!r.ok) throw 0; v=await r.json(); }
+        else { if (!dia){ const r=await fetch(`${FB_URL}/${FB_K}/dias/${d}/ventas.json`,{cache:"no-store"}); if(!r.ok) throw 0; dia=Object.values((await r.json())||{}); }
+          const h=dia.filter(x=>esta(x,b)), hh=h.length>1?h.filter(x=>Math.round(x.total)===Math.round(b.total)):h; v=hh.length===1?hh[0]:null; }
+        e = v && v.items ? estVenta(v) : {t:"nose"}; }catch(x){}
+      if (vuelta!==cobVuelta) return; cobEst.set(b,e); } }));
+  if (vuelta===cobVuelta && !$("cobModal").hidden) calcCobro();
+}
+// Cuánto de este cobro va a cada boleta (de la más vieja a la más nueva), igual que al registrarlo.
+function repartoCobro(d){ let f=d.pag+d.desc; return d.sel.map(b=>{ const x=Math.max(0,Math.min(b.deuda,f)); f=Math.round((f-x)*100)/100; return {b,x:Math.round(x*100)/100}; }).filter(r=>r.x>0); }
+const r2c=x=>Math.round(x*100)/100;
+// Renglones de la factura: si paga el remito entero van los productos; si paga una parte, un renglón "a cuenta" por alícuota de IVA.
+function armarFactura(d){
+  const tot=d.pag+d.desc, k=tot>0?d.pag/tot:0, items=[], remitos=[]; let total=0, busca=0, nose=[], fact=0;
+  repartoCobro(d).forEach(({b,x})=>{ const e=cobEst.get(b)||{t:"busca"};
+    if (e.t==="busca"){ busca++; return; } if (e.t==="nose"){ nose.push(b.nro); return; } if (e.t==="fact"){ fact+=x; return; }
+    const its=e.v.items.filter(i=>!/^ENV(ASE|DEV)$/.test(i.cod)), S=its.reduce((a,i)=>a+i.importe,0), T=e.v.items.reduce((a,i)=>a+i.importe,0);
+    if (!(S>0) || !(T>0)) return;                                   // solo envases: queda en remito
+    const m=r2c(x*k*Math.min(1,S/T)); if (!(m>0)) return;
+    const entero=Math.abs(x-e.v.total)<0.5 && its.every(i=>i.importe>=0); let resto=m, l;
+    if (entero) l=its.filter(i=>i.importe>0).map(i=>({cod:i.cod,desc:i.desc,q:i.q,importe:r2c(i.importe*m/S),iva:ivaDe(i.cod)}));
+    else { const g={}; its.forEach(i=>{ const a=ivaDe(i.cod); g[a]=(g[a]||0)+i.importe; }); if (Object.values(g).some(z=>z<0)){ nose.push(b.nro); return; }
+      l=Object.keys(g).filter(a=>g[a]>0).map(a=>({cod:"CC",desc:`A CUENTA REMITO ${b.nro} (IVA ${String(a).replace(".",",")}%)`,q:1,importe:r2c(g[a]*m/S),iva:+a})); }
+    resto=r2c(m-l.reduce((a,i)=>a+i.importe,0)); if (resto){ const gr=l.reduce((a,i)=>i.importe>a.importe?i:a); gr.importe=r2c(gr.importe+resto); }
+    items.push(...l); total=r2c(total+m); remitos.push({vid:e.v.id||b.vid||"",dia:e.v.dia||b.dia||b.fecha,caja:e.v.caja||"",nro:e.v.nro,importe:m}); });
+  return {items,remitos,total,busca,nose,fact}; }
+function pintarComp(){
+  const d=datosCobro(), f=armarFactura(d), hayCaja=d.sel.some(b=>b.tipo==="Caja" && (cobEst.get(b)||{}).t!=="fact");
+  [...$("cobBol").querySelectorAll("[data-bs]")].forEach(el=>{ const b=pendientes(cobCli)[+el.dataset.bs], e=b&&cobEst.get(b); el.textContent = !e||b.tipo!=="Caja" ? "" : e.t==="rem"?"· remito sin facturar":e.t==="fact"?"· ya facturada":e.t==="busca"?"· buscando…":"· sin datos"; });
+  $("cobCompBox").hidden=!hayCaja; if (!hayCaja){ cobComp=""; return {ok:true,f}; }
+  let traba="";
+  if (f.busca) traba="Buscando el detalle de los remitos…";
+  else if (!ARCA.on) traba="Esta caja tiene ARCA apagado: solo se puede cobrar como remito.";
+  else if (f.nose.length) traba=`No encuentro el detalle de ${f.nose.join(", ")}: para facturar sacá esa boleta de la lista, o cobrá como remito.`;
+  else if (d.pag>0 && !(f.total>0)) traba="Lo que paga ya está facturado (o es solo envases): queda como remito.";
+  if (traba && cobComp && cobComp!=="Remito") cobComp="";
+  $("cobComps").innerHTML=["Remito","Factura B","Factura A"].map(x=>`<button type="button" class="chip" data-cobc="${x}" aria-pressed="${x===cobComp}"${traba&&x!=="Remito"?' disabled style="opacity:.45"':""}>${x}</button>`).join("");
+  const esF=/^Factura/.test(cobComp); $("cobCliBox").hidden=!esF;
+  let falta="", msg=traba;
+  if (esF){
+    $("cobCliSel").innerHTML = cobFac ? `<div class="facard"><span><b>${escH(cobFac.razon)}</b><br><small>${escH(idCli(cobFac))} · ${escH(cobFac.cond||"condición IVA sin cargar")}</small></span><button class="btn" type="button" id="cobCliQuitar">Cambiar</button></div>` : `<div class="hint">${cobComp==="Factura A"?"Elegí el cliente de la Factura A.":"Sin cliente: sale a CONSUMIDOR FINAL."}</div>`;
+    $("cobCliBus").hidden=$("cobCliRes").hidden=!!cobFac;
+    if (cobComp==="Factura A" && !puedeA(cobFac)) falta=cobFac?"Ese cliente no puede recibir Factura A: tiene que ser Responsable Inscripto o Monotributo, con CUIT válido.":"Falta elegir el cliente de la Factura A.";
+    else if (cobComp==="Factura B" && f.total>=TOPE_ID_CF && !(cobFac&&(cobFac.cuit||cobFac.doc))) falta="Supera $10.000.000: hay que identificar al cliente.";
+    const p=n=>n.toLocaleString("es-AR",{maximumFractionDigits:2});
+    msg=falta || `Se hace una ${cobComp} por <b>$ ${p(f.total)}</b> (${f.remitos.length} remito${f.remitos.length>1?"s":""}).`+(f.fact>0?` Lo demás ya estaba facturado (${fmt(f.fact)}).`:"")+(cobComp==="Factura B"&&puedeA(cobFac)?` <b style="color:var(--off)">Ojo: a este cliente le corresponde Factura A.</b>`:"");
+  } else if (!cobComp && !msg) msg="Elegí cómo sale: remito, Factura B o Factura A.";
+  $("cobCompMsg").innerHTML=msg;
+  return {ok:!!cobComp && !falta, f}; }
+$("cobComps").addEventListener("click",e=>{ const b=e.target.closest("[data-cobc]"); if(!b||b.disabled) return; cobComp=b.dataset.cobc; calcCobro(); });
+$("cobCliSel").addEventListener("click",e=>{ if(e.target.id==="cobCliQuitar"){ cobFac=null; $("cobCliBus").value=""; $("cobCliRes").innerHTML=""; calcCobro(); $("cobCliBus").focus(); } });
+$("cobCliBus").addEventListener("input",()=>{ const t=norm($("cobCliBus").value.trim()), n=t.replace(/\D/g,"");
+  const hs=t.length<2?[]:CLIENTES_RI.filter(c=>(cobComp!=="Factura A"||puedeA(c)) && (norm(c.razon).includes(t)||(n.length>=3&&((c.cuit||"").includes(n)||(c.doc||"").includes(n))))).slice(0,15);
+  $("cobCliRes").innerHTML=hs.map(c=>`<button type="button" data-ccod="${escH(c.cod)}"><b>${escH(c.razon)}</b><br><small>${escH(idCli(c))} · ${escH(c.cond||"")}</small></button>`).join("")||(t.length<2?"":'<div class="hint">No está cargado (o no puede recibir ese comprobante).</div>'); });
+$("cobCliRes").addEventListener("click",e=>{ const b=e.target.closest("[data-ccod]"); if(b){ cobFac=CLIENTES_RI.find(c=>c.cod===b.dataset.ccod)||null; calcCobro(); } });
+function facturarCobro(c,d,f){
+  const ts=Date.now(), fc={nro:"CC"+String(ts).slice(-7), cobroCC:true, comp:cobComp, fecha:hoy(), hora:hora(), caja:$("caja").value, turno:$("turno").value, cajero:$("cajero").value.trim()||"Sin nombre",
+    cliente:c.nombre, clienteFA:cobFac?{...cobFac}:null, pago:d.pagos.map(p=>p.medio).join(" + "), pagos:null, total:f.total, items:f.items, remitos:f.remitos, arca:{pendiente:true,desde:ts,error:""}};
+  FC.push(fc); aNube("facturasCobro",fc); guardarFC();
+  // Cada remito queda marcado: no se puede volver a facturar cambiándole el comprobante.
+  f.remitos.forEach(r=>{ if(!r.vid) return; const m={facturado:{comp:cobComp,fc:fc.id,fecha:hoy()}}, v=ventas.find(x=>x.id===r.vid); if(v){ Object.assign(v,m); guardar(); }
+    [`dias/${r.dia}/ventas/${r.vid}`,`correcciones/ventas/${r.vid}`].forEach(p=>fetch(`${FB_URL}/${FB_K}/${p}.json`,{method:"PATCH",body:JSON.stringify(m)}).catch(()=>{})); });
+  return fc; }
 function filaPago(m,v){ const d=document.createElement("div"); d.style.cssText="display:flex;gap:6px;margin:4px 0";
   d.innerHTML=`<select class="cpM" aria-label="Medio">${MEDIOS_COB.map(x=>`<option ${x===m?"selected":""}>${x}</option>`).join("")}</select><input class="cpV" type="number" min="0" step="any" placeholder="Monto" value="${v}" style="flex:1" aria-label="Monto"><button class="del" type="button" aria-label="Quitar">×</button>`;
   $("cobPagos").append(d); }
@@ -1301,26 +1421,31 @@ function calcCobro(){
   const d=datosCobro(), resta=Math.round((d.aCobrar-d.pag)*100)/100;
   $("cobRes").className="est "+(resta<0?"bloq":resta>0?"warn":"ok");
   $("cobRes").innerHTML=`Boletas elegidas: ${fmt(d.base)}${d.desc?` · descuento −${fmt(d.desc)}`:""}<br><b>A cobrar: ${fmt(d.aCobrar)}</b> · paga ${fmt(d.pag)}<br>${resta>0?`Queda debiendo <b>${fmt(resta)}</b> (pago parcial)`:resta<0?`El pago supera lo elegido en ${fmt(-resta)}`:"Cancela las boletas elegidas"}`;
-  $("cobOk").disabled = resta<0 || (d.pag<=0 && d.desc<=0) || !d.sel.length;
+  const cp=pintarComp();
+  $("cobOk").disabled = resta<0 || (d.pag<=0 && d.desc<=0) || !d.sel.length || !cp.ok;
+  $("cobOk").textContent = /^Factura/.test(cobComp) ? "Registrar cobro y facturar" : "Registrar cobro";
 }
 function registrarCobro(){
-  const c=cobCli, d=datosCobro(); if($("cobOk").disabled) return;
+  if (!$("cajero").value.trim()){ aviso("Ingresá con tu clave antes de cobrar."); abrirLogin(); return; }
+  calcCobro(); const c=cobCli, d=datosCobro(); if($("cobOk").disabled) return;
   if(d.desc>0 && !$("cobDMot").value.trim()){ aviso("Escribí el motivo del descuento."); return; }
   if(cobAuto && d.pag<d.aCobrar){ aviso("El descuento acordado es pagando el total ("+fmt(d.aCobrar)+"). Si paga una parte, borrá el descuento o consultá a Gustavo."); return; }
+  const fac = /^Factura/.test(cobComp) ? facturarCobro(c,d,armarFactura(d)) : null, conComp = cobComp ? {comp:cobComp, ...(fac?{factura:fac.id}:{})} : {};
   const antes=estadoCC(c); let fondo=d.pag+d.desc; const aplic=[];
   const opTxt=d.pagos.map(p=>p.medio+" "+fmt(p.monto)).join(" + ")+(d.desc>0?` · descuento ${fmt(d.desc)} (${$("cobDMot").value.trim()})`:""), cajero=$("cajero").value.trim();
   d.sel.forEach(b=>{ if(fondo<=0) return; const x=Math.min(b.deuda,fondo); b.deuda=Math.round((b.deuda-x)*100)/100; fondo-=x; aplic.push(b.nro+(b.deuda>0?" (parcial)":""));
-    (b.pagos=b.pagos||[]).push({fecha:hoy(),hora:new Date().toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit",hour12:false}),aplicado:Math.round(x*100)/100,detalle:opTxt,cajero}); if(b.deuda===0) b.pagada=hoy(); });
+    (b.pagos=b.pagos||[]).push({fecha:hoy(),hora:new Date().toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit",hour12:false}),aplicado:Math.round(x*100)/100,detalle:opTxt,cajero,...conComp}); if(b.deuda===0) b.pagada=hoy(); });
   const f=diaISO(new Date()), ref=aplic.join(", ");
   if(d.desc>0) c.movs.push({fecha:f,tipo:"Descuento: "+$("cobDMot").value.trim(),monto:-d.desc,ref});
   d.pagos.forEach(p=>{ c.movs.push({fecha:f,tipo:"Pago",monto:-p.monto,medio:p.medio,ref});
-    cobros.push({fecha:hoy(),hora:hora(),caja:$("caja").value,turno:$("turno").value,cajero:$("cajero").value.trim(),cliente:c.nombre,monto:p.monto,medio:p.medio,boletas:ref}); });
+    cobros.push({fecha:hoy(),hora:hora(),caja:$("caja").value,turno:$("turno").value,cajero:$("cajero").value.trim(),cliente:c.nombre,monto:p.monto,medio:p.medio,boletas:ref,...conComp}); });
   if(d.desc>0) cobros.push({fecha:hoy(),hora:hora(),caja:$("caja").value,turno:$("turno").value,cajero:$("cajero").value.trim(),cliente:c.nombre,monto:0,descuento:d.desc,medio:"Descuento",motivo:$("cobDMot").value.trim(),boletas:ref});
   c.saldo=Math.max(0,Math.round((c.saldo-d.pag-d.desc)*100)/100);
   const quedan=(c.boletas||[]).filter(b=>b.deuda>0).sort((a,b)=>a.fecha.localeCompare(b.fecha));
   c.desde = c.saldo>0 ? (quedan[0]?quedan[0].fecha:c.desde) : null;
   guardarCC(); try{ localStorage.setItem("cajaCobrosCC",JSON.stringify(cobros)); }catch(e){}
   $("cobModal").hidden=true;
+  if(fac) setTimeout(()=>arcaPedir(fac,true).then(()=>{ try{ arcaAviso(); }catch(e){} }),50);
   aviso(c.saldo===0?(antes.bloq?"Cuenta cancelada. Quedó habilitada.":"Cuenta cancelada."):`Cobro registrado (${d.pagos.map(p=>p.medio+" "+fmt(p.monto)).join(" + ")}). Saldo ${fmt(c.saldo)}.`);
   renderCtas(); render();
 }
@@ -1354,10 +1479,10 @@ const hora = () => new Date().toLocaleTimeString("es-AR",{hour:"2-digit",minute:
 function cobrar(){
   if (!carrito.length) return;
   if (!$("cajero").value.trim()){ aviso("Ingresá con tu clave antes de cobrar."); abrirLogin(); return; }
-  aplicarCombos();
+  forzarRemito(); aplicarCombos();
   const t = totalesPago();
   if (t.split && !(t.split[0].monto>0)) { aviso("Poné el monto del primer medio de pago."); return; }
-  let cliCC = null;
+  let cliCC = null, bolCC = null;
   const ccSp = t.split && t.split[1].medio==="Cuenta corriente";
   if (pago==="Cuenta corriente" || ccSp){
     cliCC = CC.find(c=>c.id===ccSel);
@@ -1365,13 +1490,14 @@ function cobrar(){
     const mCC = Math.round(ccSp ? t.split[1].monto : t.total);
     if (cliCC.saldo<=0) cliCC.desde = diaISO(new Date());
     cliCC.saldo += mCC;
-    cliCC.movs.push({fecha:diaISO(new Date()), tipo:ccSp?"Compra (resto a cuenta)":"Compra", monto:mCC, venta:nro}); (cliCC.boletas=cliCC.boletas||[]).push({tipo:"Caja", nro:"#"+nro, fecha:diaISO(new Date()), total:Math.round(t.total), deuda:mCC});
+    cliCC.movs.push({fecha:diaISO(new Date()), tipo:ccSp?"Compra (resto a cuenta)":"Compra", monto:mCC, venta:nro}); (cliCC.boletas=cliCC.boletas||[]).push(bolCC={tipo:"Caja", nro:"#"+nro, fecha:diaISO(new Date()), total:Math.round(t.total), deuda:mCC});
     guardarCC();
   }
   const v = {nro:nro++, fecha:hoy(), hora:hora(), caja:$("caja").value, turno:$("turno").value, cajero:$("cajero").value.trim()||"Sin nombre",
     pago: t.split ? t.split.map(x=>x.medio).join(" + ") : pago, pagos: t.split ? t.split.map(x=>({medio:x.medio, monto:Math.round(x.monto)})) : null, comp, total:Math.round(t.total), ajusteMotivo: t.ajuste ? $("adjMot").value : "", cliente: cliCC ? cliCC.nombre : (comp==="Remito interno" && faCli ? faCli.razon : ""), clienteFA: (comp==="Factura A"||comp==="Factura B") && faCli ? {...faCli} : null,
     items: carrito.map(l=>({cod:l.p.cod, desc:l.p.desc, q:l.q, importe:Math.round(calcLinea(l).neto), lista:Math.round(calcLinea(l).lista), ...(l.dto!=null?{dto:l.dto}:{})}))};
   ventas.push(v); guardar();
+  if (bolCC){ bolCC.vid=v.id; bolCC.dia=v.dia; bolCC.comp=v.comp; guardarCC(); }   // para facturar el remito cuando lo paga
   // 21/12: si algo falla al armar el ticket, igual se limpia la venta (antes quedaba el carrito y cada clic en COBRAR grababa otra venta igual)
   try { $("ticket").innerHTML = `<h3>Venta #${v.nro}</h3><div style="color:var(--muted)">${v.fecha} ${v.hora} · ${v.caja} · ${v.cajero}</div><hr>`+
     v.items.map(i=>`<div class="tl num"><span>${i.q} ${i.desc}</span><span>${fmt(i.importe)}</span></div>`).join("")+
@@ -1399,7 +1525,7 @@ function imprimirTicket(v){
 }
 try{ $("chkImp").checked = localStorage.getItem("cajaImp")==="1"; }catch(e){}
 $("chkImp").addEventListener("change",()=>{ try{ localStorage.setItem("cajaImp",$("chkImp").checked?"1":"0"); }catch(e){} });
-function nueva(){ carrito=[]; ultimo=null; $("adjPct").value=0; $("adjMot").value=""; $("paga").value=""; $("spOn").checked=false; $("spM1").value=""; pago="Efectivo"; comp="Factura B"; ccSel=""; faCli=null; $("faBus").value=""; $("modal").hidden=true; render(); $("scan").focus(); }
+function nueva(){ carrito=[]; ultimo=null; $("adjPct").value=0; $("adjMot").value=""; $("paga").value=""; $("spOn").checked=false; $("spM1").value=""; pago="Efectivo"; comp="Factura B"; compAntes=null; ccSel=""; faCli=null; $("faBus").value=""; $("modal").hidden=true; render(); $("scan").focus(); }
 
 let tt; function aviso(m){ const el=$("toast"); el.textContent=m; el.hidden=false; clearTimeout(tt); tt=setTimeout(()=>el.hidden=true,2600); }
 
@@ -1679,6 +1805,7 @@ function calcNC(){
 }
 function emitirNC(){
   if (!ncSel || !ncAut) return;
+  if (ncSel.facturado){ aviso("Ese remito ya se facturó al cobrarlo ("+ncSel.facturado.comp+"): la nota de crédito va sobre esa factura. Avisale a Gustavo."); return; }
   const motivo=$("ncMotivo").value.trim(); if (!motivo){ aviso("Escribí el motivo de la nota de crédito."); $("ncMotivo").focus(); return; }
   const items=[]; ncSel.items.forEach((it,i)=>{ const q=Math.min(+$("ncQ"+i).value||0,+$("ncQ"+i).max||0);
     if ($("ncChk"+i).checked && q>0) items.push({idx:i, cod:it.cod, desc:it.desc, q, importe:-Math.round(it.importe*q/it.q)}); });
@@ -2231,7 +2358,7 @@ let coFiltro="todos", coNube=[], coBuscando=false, coFilas=[];
 // ordenado por hora real. Antes mostraba solo lo guardado en esta compu (10 días) y no aparecían tickets hechos en otra.
 function coTodas(){
   const m=new Map(); const k=v=>(v.caja||"")+"|"+v.nro+"|"+(v.fecha||"");
-  [...coNube, ...(window.__vn||[]), ...((typeof ventasNube!=="undefined"&&ventasNube)||[]), ...ventas].forEach(v=>{ if(v&&v.nro!=null) m.set(k(v),v); });
+  [...coNube, ...(window.__vn||[]), ...((typeof ventasNube!=="undefined"&&ventasNube)||[]), ...ventas, ...FC].forEach(v=>{ if(v&&v.nro!=null) m.set(k(v),v); });
   return [...m.values()].sort((a,b)=>((b.ts||0)-(a.ts||0))||((+b.nro||0)-(+a.nro||0)));
 }
 function pintarComprob(){
@@ -2243,7 +2370,7 @@ function pintarComprob(){
   const hh=v=>v.ts?new Date(v.ts).toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit",hour12:false}):(v.hora||"").slice(0,5);
   coFilas=todas.filter(F[coFiltro]).filter(v=>!t || String(v.nro).includes(t) || norm(cli(v)).includes(t) || norm(v.cajero||"").includes(t));
   const btnNube = (t && /^\d+$/.test(t)) ? `<tr><td colspan="7" style="text-align:center;padding:10px"><button class="btn" type="button" id="coNubeBtn">${coBuscando?"Buscando en la nube…":`🔎 Buscar el ticket #${escH(t)} en la nube (últimos 20 días, todas las cajas)`}</button></td></tr>` : "";
-  $("coTb").innerHTML = coFilas.map((v,i)=>`<tr data-i="${i}"><td class="num">${v.nc?'<b style="color:var(--off)">NC</b> ':""}#${v.nro}</td><td class="num">${escH(v.fecha||"")} ${escH(hh(v))}</td><td>${escH(v.comp)}</td><td>${escH(cli(v))}</td><td>${escH(v.pago)}</td><td>${escH(v.caja)} · ${escH(v.cajero)}</td><td class="r num"><b style="color:${v.total<0?"var(--off)":"inherit"}">${fmt(v.total)}</b></td></tr>`).join("") + btnNube
+  $("coTb").innerHTML = coFilas.map((v,i)=>`<tr data-i="${i}"><td class="num">${v.nc?'<b style="color:var(--off)">NC</b> ':""}#${v.nro}</td><td class="num">${escH(v.fecha||"")} ${escH(hh(v))}</td><td>${escH(v.comp)}${v.cobroCC?' <small style="color:var(--muted)">por cobro de remitos</small>':""}${v.facturado?` <small style="color:var(--muted)">facturado: ${escH(v.facturado.comp)}</small>`:""}</td><td>${escH(cli(v))}</td><td>${escH(v.pago)}</td><td>${escH(v.caja)} · ${escH(v.cajero)}</td><td class="r num"><b style="color:${v.total<0?"var(--off)":"inherit"}">${fmt(v.total)}</b></td></tr>`).join("") + btnNube
     || '<tr><td colspan="7" class="empty">Todavía no hay comprobantes. Hacé una venta en la Caja y aparece acá.</td></tr>';
 }
 async function coBuscarNube(nro){
@@ -2280,6 +2407,7 @@ function verVenta(v){
 // 17/12: cambia el tipo de comprobante de una venta sin CAE y, si es factura, la manda a ARCA.
 function cambiarComp(v, n){
   if (!n){ aviso("Elegí a qué tipo de comprobante cambiarla."); return; }
+  if (v.facturado){ aviso("Este remito ya se facturó al cobrarlo ("+v.facturado.comp+" del "+v.facturado.fecha+")."); return; }
   if (v.arca && v.arca.cae){ aviso("Ya tiene CAE de ARCA: para cambiarla hay que hacer una nota de crédito."); return; }
   if (n==="Factura A" && !(v.clienteFA && (v.clienteFA.cuit||v.clienteFA.doc))){ aviso("Para Factura A la venta tiene que tener un cliente con CUIT."); return; }
   const ant=v.comp; if (!confirm(`¿Cambiar la venta #${v.nro} de ${ant} a ${n}?`)) return;
@@ -2321,7 +2449,7 @@ function corregirPago(v){
       cliViejo.saldo-=mCCantes; cliViejo.movs.push({fecha:hoyI, tipo:"Corrección: venta #"+v.nro+" pagada con "+a, monto:-mCCantes, venta:v.nro}); }
     if (cliNuevo && mCCdesp>0 && !(cliViejo && cliNuevo.id===cliViejo.id && mCCdesp===mCCantes)){
       if (cliNuevo.saldo<=0) cliNuevo.desde=hoyI; cliNuevo.saldo+=mCCdesp;
-      cliNuevo.movs.push({fecha:hoyI, tipo:"Compra (corrección de pago, venta #"+v.nro+")", monto:mCCdesp, venta:v.nro}); (cliNuevo.boletas=cliNuevo.boletas||[]).push({tipo:"Caja", nro:"#"+v.nro, fecha:hoyI, total:v.total, deuda:mCCdesp}); }
+      cliNuevo.movs.push({fecha:hoyI, tipo:"Compra (corrección de pago, venta #"+v.nro+")", monto:mCCdesp, venta:v.nro}); (cliNuevo.boletas=cliNuevo.boletas||[]).push({tipo:"Caja", nro:"#"+v.nro, fecha:hoyI, total:v.total, deuda:mCCdesp, ...(v.id?{vid:v.id, dia:v.dia, comp:v.comp}:{})}); }
     if (cliViejo||cliNuevo) guardarCC();
     const quien=$("cajero").value.trim()||"Sin nombre";
     (v.cambiosPago=v.cambiosPago||[]).push({fecha:new Date().toISOString(), dia:hoy(), hora:hora(), de, a, quien, autorizo, cajaCorrige:$("caja").value});
@@ -2526,13 +2654,20 @@ function pintarMov(){ const box=$("movRes"); if(!box) return;
     ${["Efectivo","Débito","Crédito","QR","Transferencia","Cuenta corriente",...Object.keys(med).filter(k=>!["Efectivo","Débito","Crédito","QR","Transferencia","Cuenta corriente"].includes(k))].map(k=>`<div class="panel" style="padding:10px"><div class="label">${k==="Cuenta corriente"?"Vendido a cuenta corriente":escH(k)}</div><b class="num" style="font-size:20px">${fmt(med[k]||0)}</b></div>`).join("")}
     ${(()=>{ const fa=vs.filter(v=>v.comp==="Factura A"||v.comp==="Nota de crédito A").reduce((a,v)=>a+(v.nc?-1:1)*v.total,0), fb=vs.filter(v=>v.comp==="Factura B"||v.comp==="Nota de crédito B").reduce((a,v)=>a+(v.nc?-1:1)*v.total,0), ri=vs.filter(v=>v.comp==="Remito interno").reduce((a,v)=>a+v.total,0);
   return `<div class="panel" style="padding:10px"><div class="label">Factura A</div><b class="num" style="font-size:20px">${fmt(fa)}</b></div><div class="panel" style="padding:10px"><div class="label">Factura B</div><b class="num" style="font-size:20px">${fmt(fb)}</b></div><div class="panel" style="padding:10px"><div class="label">Remito interno (no fiscal)</div><b class="num" style="font-size:20px">${fmt(ri)}</b></div>`; })()}
-    <div class="panel" style="padding:10px"><div class="label">Cobros de cuentas corrientes</div><b class="num" style="font-size:20px">${fmt(cob)}</b></div></div>${prod}
+    ${facMovHTML(cajaF)}<div class="panel" style="padding:10px"><div class="label">Cobros de cuentas corrientes</div><b class="num" style="font-size:20px">${fmt(cob)}</b></div></div>${prod}
     ${porCaja(vs)}${revisar(vs)}
     <h3 style="margin:14px 0 6px">Últimos movimientos <small style="font-weight:400;color:var(--muted)">(doble clic en una venta para ver el detalle)</small></h3>
     <div class="tablewrap"><table class="lt"><thead><tr><th>Hora</th><th>Caja · cajero</th><th>Comprobante</th><th>Pago</th><th class="r">Total</th></tr></thead><tbody>
     ${vs.slice(0,150).map(v=>`<tr data-mdv="${escH(v.caja)}|${v.nro}" style="cursor:pointer" title="Doble clic para ver el detalle"><td class="num">${v._dia&&$("movPer").value!=="dia"?escH(v._dia.slice(8,10)+"/"+v._dia.slice(5,7))+" ":""}${escH((v.hora||"").slice(0,5))}</td><td>${escH(v.caja)} · ${escH(v.cajero)}</td><td>${v.nc?"<b style='color:var(--off)'>NC</b> ":""}${escH(v.comp)} #${v.nro}${v.clienteFA?" · "+escH(v.clienteFA.razon):v.cliente?" · "+escH(v.cliente):""}</td><td>${partes(v).map(p=>escH(p.medio)+(partes(v).length>1?" "+fmt(p.monto):"")).join(" + ")}</td><td class="r num">${fmt(v.total)}</td></tr>`).join("")||'<tr><td colspan="5" class="empty">Sin ventas ese día.</td></tr>'}
     </tbody></table></div>`;
 }
+// 28/12: facturas hechas al cobrar cuentas corrientes. No suman a las ventas (ya entraron como remito): se muestran aparte.
+let facMov={k:"",t:0,l:[]};
+function facMovHTML(cajaF){ const ds=movDiasSel(), k=ds.join();
+  if (facMov.k!==k || Date.now()-facMov.t>60000){ if (facMov.k!==k) facMov.l=[]; facMov.k=k; facMov.t=Date.now();
+    Promise.all(ds.map(d=>fetch(`${FB_URL}/${FB_K}/dias/${d}/facturasCobro.json`).then(r=>r.ok?r.json():null).catch(()=>null))).then(rs=>{ if (facMov.k!==k) return; const l=rs.flatMap(x=>Object.values(x||{})); if (JSON.stringify(l)!==JSON.stringify(facMov.l)){ facMov.l=l; pintarMov(); } }); }
+  const l=facMov.l.filter(f=>!cajaF||f.caja===cajaF); if (!l.length) return ""; const t=c=>l.filter(f=>f.comp===c).reduce((a,f)=>a+f.total,0);
+  return `<div class="panel" style="padding:10px"><div class="label">Facturado al cobrar cuentas corrientes</div><b class="num" style="font-size:20px">${fmt(t("Factura A")+t("Factura B"))}</b><div class="hint">A ${fmt(t("Factura A"))} · B ${fmt(t("Factura B"))} · no suma a las ventas</div></div>`; }
 $("movDia").value=diaISO(new Date());
 function movRecargar(){ const per=$("movPer").value; ventasNube=[]; if(per==="dia") movSuscribir($("movDia").value); else movSuscribirRango(per,$("movDia").value); pintarMov(); }
 $("movDia").addEventListener("change",movRecargar); $("movPer").addEventListener("change",movRecargar);
@@ -2590,7 +2725,7 @@ function verBoleta(nro){ const [cj,nr]=String(nro).split("|"); const v=ventasHoy
    (v.items||[]).map(i=>`<div class="tl num"><span>${escH(i.q)} ${escH(i.desc)}</span><span>${fmt(i.importe)}</span></div>`).join("")+
    `<hr><div class="tl num" style="font-size:20px;font-weight:700"><span>TOTAL</span><span>${fmt(v.total)}</span></div><div class="tl"><span>Pago</span><span>${escH(v.pago)}</span></div>
    <button class="btn" id="btnImpBol" type="button" style="width:100%;margin-top:14px">🖨 Reimprimir ticket</button>
-   ${(!v.nc && !v.cae && ventas.includes(v) && v.comp!=="Consumo interno")?`<div style="display:flex;gap:6px;margin-top:8px;align-items:center"><span style="white-space:nowrap">Cambiar a:</span><select id="ccCompSel" style="flex:1">${["Factura B","Remito interno","Factura A"].filter(c=>c!==v.comp).map(c=>`<option>${c}</option>`).join("")}</select><button class="btn" id="ccCompOk" type="button">Cambiar y reimprimir</button></div>`:(v.cae?`<div class="hint" style="margin-top:8px">Ya tiene CAE de ARCA: para cambiarla hay que hacer una nota de crédito.</div>`:"")}
+   ${(!v.nc && !v.cae && !v.facturado && ventas.includes(v) && v.comp!=="Consumo interno")?`<div style="display:flex;gap:6px;margin-top:8px;align-items:center"><span style="white-space:nowrap">Cambiar a:</span><select id="ccCompSel" style="flex:1">${["Factura B","Remito interno","Factura A"].filter(c=>c!==v.comp).map(c=>`<option>${c}</option>`).join("")}</select><button class="btn" id="ccCompOk" type="button">Cambiar y reimprimir</button></div>`:(v.cae?`<div class="hint" style="margin-top:8px">Ya tiene CAE de ARCA: para cambiarla hay que hacer una nota de crédito.</div>`:"")}
    <button class="btn" id="btnMiDia2" type="button" style="width:100%;margin-top:8px">← Volver a los movimientos</button>
    <button class="btn primary" id="btnVolverNC" type="button" style="width:100%;margin-top:8px">Volver a la caja</button>`;
   $("btnImpBol").onclick=()=>imprimirTicket(v); $("btnMiDia2").onclick=miDia;
@@ -2673,10 +2808,10 @@ confirmarCierre=function(){ const n=cierres.length; _confirmarCierrePP(); if(cie
 // ===== Varias ventas abiertas a la vez =====
 (function(){
   const N=2; let act=0; const salas=new Array(N).fill(null);
-  const foto=()=>({carrito, ultimo, pago, comp, ccSel, faCli, adjTipo:$("adjTipo").value, adjPct:$("adjPct").value, adjMot:$("adjMot").value, paga:$("paga").value, spOn:$("spOn").checked, spM1:$("spM1").value, spMed2:$("spMed2").value, faBus:$("faBus").value});
+  const foto=()=>({carrito, ultimo, pago, comp, compAntes, ccSel, faCli, adjTipo:$("adjTipo").value, adjPct:$("adjPct").value, adjMot:$("adjMot").value, paga:$("paga").value, spOn:$("spOn").checked, spM1:$("spM1").value, spMed2:$("spMed2").value, faBus:$("faBus").value});
   function cargar(f){
-    if(!f){ carrito=[]; ultimo=null; pago="Efectivo"; comp="Factura B"; ccSel=""; faCli=null; $("adjTipo").value="-1"; $("adjPct").value=0; $("adjMot").value=""; $("paga").value=""; $("spOn").checked=false; $("spM1").value=""; $("faBus").value=""; return; }
-    carrito=f.carrito; ultimo=f.ultimo; pago=f.pago; comp=f.comp; ccSel=f.ccSel; faCli=f.faCli; $("adjTipo").value=f.adjTipo; $("adjPct").value=f.adjPct; $("adjMot").value=f.adjMot; $("paga").value=f.paga; $("spOn").checked=f.spOn; $("spM1").value=f.spM1; $("spMed2").value=f.spMed2; $("faBus").value=f.faBus||"";
+    if(!f){ carrito=[]; ultimo=null; pago="Efectivo"; comp="Factura B"; compAntes=null; ccSel=""; faCli=null; $("adjTipo").value="-1"; $("adjPct").value=0; $("adjMot").value=""; $("paga").value=""; $("spOn").checked=false; $("spM1").value=""; $("faBus").value=""; return; }
+    carrito=f.carrito; ultimo=f.ultimo; pago=f.pago; comp=f.comp; compAntes=f.compAntes||null; ccSel=f.ccSel; faCli=f.faCli; $("adjTipo").value=f.adjTipo; $("adjPct").value=f.adjPct; $("adjMot").value=f.adjMot; $("paga").value=f.paga; $("spOn").checked=f.spOn; $("spM1").value=f.spM1; $("spMed2").value=f.spMed2; $("faBus").value=f.faBus||"";
   }
   function resumen(i){ const f = i===act ? foto() : salas[i]; if(!f||!f.carrito.length) return "vacía";
     const n=f.carrito.length; const nom=f.faCli?f.faCli.razon:""; return `${f.comp} · ${n} prod.${nom?" · "+nom:""}`; }
@@ -5144,8 +5279,8 @@ $("arcaPV").addEventListener("change",()=>{ ARCA.pv=$("arcaPV").value; arcaGuard
 $("arcaProbar").addEventListener("click",async()=>{ $("arcaEst").textContent="Probando…";
   try{ const j=await (await fetch(ARCA_URL+"/ultimo?pv="+ARCA.pv+"&tipo=6")).json(); $("arcaEst").textContent = j.ok ? `Conectado a ARCA ✓ · PV ${ARCA.pv} · última Factura B: ${j.nro}` : "ARCA respondió con error: "+(j.error||""); }
   catch(e){ $("arcaEst").textContent="No responde el Servicio ARCA de esta computadora. Abrí INICIAR_SERVICIO_ARCA."; } });
-function arcaPend(){ const p=ventas.filter(v=>v.arca&&v.arca.pendiente), n=p.length; const errs=[...new Set(p.map(v=>v.arca.error).filter(Boolean))].slice(0,3); $("arcaEst").textContent = n ? `${n} venta(s) con CAE pendiente. Se reintenta solo cada 2 minutos.${errs.length?" Último error: "+errs.join(" / "):""}` : "Sin CAE pendientes."; return n; }
-$("arcaReint").addEventListener("click",async()=>{ for(const v of ventas.filter(v=>v.arca&&v.arca.pendiente)){ await arcaPedir(v,false); } arcaPend(); arcaAviso(); });
+function arcaPend(){ const p=arcaPendientes(), n=p.length; const errs=[...new Set(p.map(v=>v.arca.error).filter(Boolean))].slice(0,3); $("arcaEst").textContent = n ? `${n} venta(s) con CAE pendiente. Se reintenta solo cada 2 minutos.${errs.length?" Último error: "+errs.join(" / "):""}` : "Sin CAE pendientes."; return n; }
+$("arcaReint").addEventListener("click",async()=>{ for(const v of arcaPendientes()){ await arcaPedir(v,false); } arcaPend(); arcaAviso(); });
 const COND={"IVA Responsable Inscripto":1,"Responsable Inscripto":1,"IVA Sujeto Exento":4,"Exento":4,"Consumidor Final":5,"Responsable Monotributo":6,"Monotributo":6};
 function ivaDe(cod){ const p=PRODUCTOS.find(x=>x.cod===cod); if(p&&p.iva!=null) return +p.iva; return p&&p.fv?10.5:21; }
 function arcaPayload(v){
@@ -5159,16 +5294,18 @@ function arcaPayload(v){
   // 17/12: Monotributo (6/13/16) es clase A: en una B ARCA rechaza con 10243 → va como consumidor final.
   if(esA){ if(![1,6,13,16].includes(cond)) cond=1; }
   else if(![4,5,7,8,9,10,15].includes(cond)){ cond=5; if(Math.abs(v.total)<10000000){ docTipo=99; docNro=0; } }
-  const p={pv:+ARCA.pv, tipo:tipoAfip, docTipo, docNro, condIva:cond, total:Math.abs(v.total), items:v.items.map(i=>({importe:Math.abs(i.importe), iva:ivaDe(i.cod)}))};
+  const p={pv:+ARCA.pv, tipo:tipoAfip, docTipo, docNro, condIva:cond, total:Math.abs(v.total), items:v.items.map(i=>({importe:Math.abs(i.importe), iva:i.iva!=null?+i.iva:ivaDe(i.cod)}))};
   if(v.nc && v.asoc) p.cbtesAsoc=[{tipo:v.asoc.tipo, pv:v.asoc.pv, nro:v.asoc.nro, cuit:v.asoc.cuit, fecha:v.asoc.fecha}];
   return p;
 }
+const arcaPendientes=()=>ventas.concat(FC).filter(v=>v.arca&&v.arca.pendiente);
+const arcaGrabar=v=>{ if(v.cobroCC){ guardarFC(); try{ aNube("facturasCobro",v); }catch(e){} } else guardar(); };
 let arcaSilencio=false, arcaCorriendo=false;
 // Reintento automático cada 2 minutos de los CAE pendientes + aviso si alguno pasa de 24 h.
-async function arcaAuto(){ if(!ARCA.on || arcaCorriendo) return; const pend=ventas.filter(v=>v.arca&&v.arca.pendiente); if(pend.length){ arcaCorriendo=true; arcaSilencio=true;
+async function arcaAuto(){ if(!ARCA.on || arcaCorriendo) return; const pend=arcaPendientes(); if(pend.length){ arcaCorriendo=true; arcaSilencio=true;
     for(const v of pend){ await arcaPedir(v,false); } arcaSilencio=false; arcaCorriendo=false; }
   arcaAviso(); }
-function arcaAviso(){ const pend=ventas.filter(v=>v.arca&&v.arca.pendiente); const n=pend.length; const viejo=n?Math.min(...pend.map(v=>v.arca.desde||v.ts||Date.now())):0; const hs=n?Math.floor((Date.now()-viejo)/3600000):0;
+function arcaAviso(){ const pend=arcaPendientes(); const n=pend.length; const viejo=n?Math.min(...pend.map(v=>v.arca.desde||v.ts||Date.now())):0; const hs=n?Math.floor((Date.now()-viejo)/3600000):0;
   const b=$("btnArca"); if(b){ b.textContent="ARCA: "+(ARCA.on?"PV "+ARCA.pv:"apagado")+(n?` · ${n} sin CAE`:""); b.style.background=n?(hs>=12?"var(--off)":"#e8a33d"):""; b.style.color=n?"#fff":""; }
   try{ if(typeof arcaPend==="function" && !$("arcaModal").hidden) arcaPend(); }catch(e){}
   try{ if(NUBE) NUBE.doc("sync/arca_"+($("caja").value||"caja").replace(/\s+/g,"")).set({caja:$("caja").value, maq:MAQ, pendientes:n, desde:viejo||null, horas:hs, error:n?(pend[0].arca.error||""):"", t:Date.now()}).catch(()=>{}); }catch(e){} }
@@ -5177,14 +5314,18 @@ function arcaAviso(){ const pend=ventas.filter(v=>v.arca&&v.arca.pendiente); con
 (function(){ try{ const v=ventas.find(x=>x.nro==12074 && x.caja==="Caja 1" && x.comp==="Factura B" && !(x.arca&&x.arca.cae) && x.clienteFA && String(x.clienteFA.cuit||"").replace(/\D/g,"")==="20374408837");
   if(v){ v.comp="Factura A"; v.cambioComp={de:"Factura B", a:"Factura A", hora:hora(), dia:hoy(), motivo:"Cliente monotributista: corresponde Factura A (ARCA rechazaba la B, error 10243)"}; guardar(); try{ registrarCambio("Venta #12074 cambiada de Factura B a Factura A (cliente monotributista, ARCA rechazaba la B)"); }catch(e){} } }catch(e){} })();
 setInterval(arcaAuto, 120000); setTimeout(arcaAuto, 15000);
-async function arcaPedir(v,imprimir){
+const arcaEnCurso=new Set();
+async function arcaPedir(v,imprimir){   // 28/12: el mismo comprobante nunca se pide dos veces a la vez ni si ya tiene CAE
+  if(v.arca&&v.arca.cae) return true; if(arcaEnCurso.has(v)) return false; arcaEnCurso.add(v);
+  try{ return await arcaPedir1(v,imprimir); }finally{ arcaEnCurso.delete(v); } }
+async function arcaPedir1(v,imprimir){
   // 09/12: una factura de $0 (ej. Caja 2 08/12 nº 2893: 4 productos con ENVASE que la dejó en cero) ARCA no la autoriza
   // nunca (error 10018) y quedaba para siempre como "1 sin CAE". Se marca como venta sin factura y sale de la lista.
-  if(!(Math.abs(+v.total)>0)){ v.arca={sinFactura:true, motivo:"Total $0: ARCA no autoriza comprobantes en cero"}; guardar(); if(imprimir) imprimirTicket(v); return false; }
+  if(!(Math.abs(+v.total)>0)){ v.arca={sinFactura:true, motivo:"Total $0: ARCA no autoriza comprobantes en cero"}; arcaGrabar(v); if(imprimir) imprimirTicket(v); return false; }
   try{ const r=await fetch(ARCA_URL+"/cae",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(arcaPayload(v))}); const j=await r.json();
-    if(j.ok){ v.arca=j.r; guardar(); aviso(`${v.comp} ${String(j.r.pv).padStart(5,"0")}-${String(j.r.nro).padStart(8,"0")} · CAE ${j.r.cae}`); if(imprimir) imprimirTicket(v); return true; }
-    v.arca={pendiente:true, desde:(v.arca&&v.arca.desde)||v.ts||Date.now(), error:(j.r&&[...(j.r.errores||[]),...(j.r.obs||[])].join(" | "))||j.error||"rechazado"}; guardar(); if(!arcaSilencio) aviso("ARCA no autorizó: "+v.arca.error);
-  }catch(e){ v.arca={pendiente:true, desde:(v.arca&&v.arca.desde)||v.ts||Date.now(), error:"sin conexión con el Servicio ARCA"}; guardar(); if(!arcaSilencio) aviso("CAE pendiente: no responde el Servicio ARCA. Queda para reintentar."); }
+    if(j.ok){ v.arca=j.r; arcaGrabar(v); aviso(`${v.comp} ${String(j.r.pv).padStart(5,"0")}-${String(j.r.nro).padStart(8,"0")} · CAE ${j.r.cae}`); if(imprimir) imprimirTicket(v); return true; }
+    v.arca={pendiente:true, desde:(v.arca&&v.arca.desde)||v.ts||Date.now(), error:(j.r&&[...(j.r.errores||[]),...(j.r.obs||[])].join(" | "))||j.error||"rechazado"}; arcaGrabar(v); if(!arcaSilencio) aviso("ARCA no autorizó: "+v.arca.error);
+  }catch(e){ v.arca={pendiente:true, desde:(v.arca&&v.arca.desde)||v.ts||Date.now(), error:"sin conexión con el Servicio ARCA"}; arcaGrabar(v); if(!arcaSilencio) aviso("CAE pendiente: no responde el Servicio ARCA. Queda para reintentar."); }
   if(imprimir) imprimirTicket(v); return false; }
 function arcaProcesar(v){
   if(ARCA.on && (v.comp==="Factura A"||v.comp==="Factura B")){ arcaPedir(v, $("chkImp").checked); return; }
@@ -5206,7 +5347,7 @@ imprimirTicket=function(v){
   <div class="c t">${esNC?"NOTA DE CRÉDITO":"FACTURA"} ${esA?"A":"B"}</div><div class="c">Cód. ${String(a.tipo).padStart(3,"0")} · ORIGINAL</div>${esNC&&v.asoc?`<div>Comprobante asociado: ${v.asoc.tipo===1?"Factura A":"Factura B"} ${String(v.asoc.pv).padStart(5,"0")}-${String(v.asoc.nro).padStart(8,"0")}</div>`:""}
   <div>Nro ${String(a.pv).padStart(5,"0")}-${String(a.nro).padStart(8,"0")}</div><div>Fecha ${f.slice(6,8)}/${f.slice(4,6)}/${f.slice(0,4)} ${esc(v.hora)}</div>
   ${c?`<hr><div>${esc(c.razon)}</div><div>${c.cuit?"CUIT "+esc(c.cuit):c.doc?"DNI "+esc(c.doc):""}</div><div>${esc(c.cond||"")}</div>`:`<div>A CONSUMIDOR FINAL</div>`}<hr>
-  ${v.items.map(i=>`<div>${esc(i.q)} ${esc(i.desc)}</div><div class="r"><span>${esA?"IVA "+ivaDe(i.cod)+"%":""}</span><span>${fmt(Math.abs(i.importe))}</span></div>`).join("")}
+  ${v.items.map(i=>`<div>${esc(i.q)} ${esc(i.desc)}</div><div class="r"><span>${esA?"IVA "+(i.iva!=null?i.iva:ivaDe(i.cod))+"%":""}</span><span>${fmt(Math.abs(i.importe))}</span></div>`).join("")}
   <hr>${esA?`<div class="r"><span>Neto gravado</span><span>${fmt(a.neto)}</span></div><div class="r"><span>IVA</span><span>${fmt(a.iva)}</span></div>${a.exento?`<div class="r"><span>Exento</span><span>${fmt(a.exento)}</span></div>`:""}`:""}
   <div class="r t"><span>TOTAL</span><span>${fmt(a.total)}</span></div><div class="r"><span>${esc(v.pago)}</span><span></span></div>
   ${esA?"":`<hr><div style="font-size:9.5px">Régimen de Transparencia Fiscal al Consumidor (Ley 27.743)</div><div class="r"><span>IVA contenido</span><span>${fmt(a.iva)}</span></div>`}

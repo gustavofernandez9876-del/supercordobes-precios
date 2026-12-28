@@ -43,7 +43,7 @@ let DATA=null,CAJAS={};
 async function cargar(){ $("est").textContent="Cargando…";
   try{ const ds=rango(); const sig=(()=>{const x=new Date(ds[ds.length-1]+"T12:00");x.setDate(x.getDate()+1);return iso(x)})();   // cierres del día siguiente: el turno de la noche cierra después de las 12
     const [rs,c,cs2]=await Promise.all([Promise.all(ds.map(d=>fetch(`${FB}/dias/${d}.json`).then(r=>r.json()).catch(()=>null))),fetch(`${FB}/cajas.json`),fetch(`${FB}/dias/${sig}/cierres.json`).then(r=>r.json()).catch(()=>null)]);
-    DATA={ventas:{},cobros:{},cierres:{}}; rs.forEach((x,i)=>{ if(!x) return; for(const t of ["ventas","cobros","cierres"]) for(const [k,v] of Object.entries(x[t]||{})) if(v) DATA[t][k]=Object.assign({_d:ds[i]},v); });
+    DATA={ventas:{},cobros:{},cierres:{},facturasCobro:{}}; rs.forEach((x,i)=>{ if(!x) return; for(const t of ["ventas","cobros","cierres","facturasCobro"]) for(const [k,v] of Object.entries(x[t]||{})) if(v) DATA[t][k]=Object.assign({_d:ds[i]},v); });
     for(const [k,v] of Object.entries(cs2||{})) if(v&&!DATA.cierres[k]) DATA.cierres[k]=v;
     DATA.rango=ds.length>1?`${ds[0].split("-").reverse().join("/")} al ${ds[ds.length-1].split("-").reverse().join("/")}`:"";
     CAJAS=await c.json()||{}; pintar();
@@ -69,6 +69,7 @@ function pintar(){ if(!DATA) return;
   const ok=v=>(!sel||v.caja===sel)&&(!st||kT(v)===st)&&(!sv||v.cajero===sv);
   const vs=todas.filter(v=>!v.baja&&ok(v)).sort((a,b)=>(b.ts||0)-(a.ts||0));
   const cb=cobros.filter(c=>(!sel||c.caja===sel)&&(!st||kT(c)===st)&&(!sv||c.cajero===sv));
+  const fcs=Object.values(DATA.facturasCobro||{}).filter(f=>(!sel||f.caja===sel)&&(!sv||f.cajero===sv)&&!st).sort((a,b)=>(b.ts||0)-(a.ts||0));
   const hh=v=>{let h=v.ts?new Date(v.ts).getHours():(()=>{const m=String(v.hora||"").match(/(\d+):/);if(!m)return null;let x=+m[1];if(/p\.?\s?m/i.test(v.hora)&&x<12)x+=12;if(/a\.?\s?m/i.test(v.hora)&&x===12)x=0;return x})();return h==null?"?":String(h).padStart(2,"0")+" h"};
   const hor={},tur={},dia={};
   let tot=0;const med={},comp={},caj={},cjr={};
@@ -91,6 +92,7 @@ function pintar(){ if(!DATA) return;
   ${Object.keys(dia).length>1?`<div class="card"><h2>Por día</h2>${lstO(Object.fromEntries(Object.entries(dia).sort((a,b)=>a[0].split("/").reverse().join().localeCompare(b[0].split("/").reverse().join()))),x=>x.t)}</div>`:""}
   <div class="card"><h2>Por hora</h2>${lstO(ord(hor),x=>x.t)}</div>
   ${cb.length?`<div class="card"><h2>Cobros de cuenta corriente</h2>${cb.map(c=>`<div class="l"><span>${esc(c.cliente)} <span class="mut">${esc(c.hora)} · ${esc(c.medio)} · ${esc(c.caja)}</span></span><span class="num">${fmt(c.monto)}</span></div>`).join("")}</div>`:""}
+  ${fcs.length?`<div class="card"><h2>Facturado al cobrar cuentas corrientes</h2><div class="mut">No suma al total vendido: esas ventas ya entraron como remito.</div>${fcs.map(f=>`<div class="l"><span>${esc(f.comp)}${f.arca&&f.arca.cae?" "+String(f.arca.pv).padStart(4,"0")+"-"+String(f.arca.nro).padStart(8,"0"):" <span class='nc'>sin CAE</span>"} · ${esc((f.clienteFA&&f.clienteFA.razon)||f.cliente)} <span class="mut">${esc(f.hora)} · ${esc(f.caja)}</span></span><span class="num">${fmt(f.total)}</span></div>`).join("")}</div>`:""}
   <div class="card"><h2>Comprobantes</h2>${vs.map(v=>`<div class="v ${v.nc?"nc":""}"><div class="l" style="border:0;padding:0"><span><b>${esc(v.comp)}${v.nc?" (NC)":""}</b> #${esc(v.nro)}</span><span class="num">${fmt((v.nc?-1:1)*v.total)}</span></div>
    <small>${esc(v.hora)} · ${esc(v.caja)} · ${esc(v.cajero)} · ${esc(v.pago)}${v.cliente?" · "+esc(v.cliente):""}${v.arca&&v.arca.pendiente?" · <span class='nc'>sin CAE</span>":""}</small>
    <details><summary class="mut">${(v.items||[]).length} productos</summary>${(v.items||[]).map(i=>`<div class="l"><span>${esc(i.q)} × ${esc(i.desc)}</span><span class="num">${fmt(i.importe)}</span></div>`).join("")}</details></div>`).join("")||'<div class="mut">Sin ventas este día</div>'}</div>`;
