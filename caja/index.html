@@ -291,7 +291,7 @@ table.lt tbody tr:hover,table.lt tbody tr.sel{background:var(--soft)}
         <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="spOn"> Pago dividido (dos medios)</label>
         <div id="spBox" hidden style="margin-top:6px;display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:center">
           <span id="spLab1">Efectivo</span><input id="spM1" type="number" min="0" step="100" inputmode="numeric" placeholder="Monto del primer medio" style="border:1px solid var(--line);border-radius:6px;padding:6px">
-          <select id="spMed2"><option>QR</option><option>Débito</option><option>Crédito</option><option>Transferencia</option><option>Cuenta corriente</option></select><b class="num" id="spResto">$ 0</b>
+          <select id="spMed2"><option>QR</option><option>Efectivo</option><option>Débito</option><option>Crédito</option><option>Transferencia</option><option>Cuenta corriente</option></select><b class="num" id="spResto">$ 0</b>
           <small style="grid-column:1/-1;color:var(--muted)" id="spNota">El primer medio es el que está marcado arriba. El descuento por efectivo se aplica solo sobre la parte pagada en efectivo.</small>
         </div>
       </div>
@@ -791,7 +791,10 @@ const PACK_ESPECIAL = {"342745":{n:10, pct:0.10, pagos:["Efectivo","QR","Transfe
 let _BAL_COD=null;
 function esFiambreCorte(p){ if(!p || !/FIAMBR|QUESO/i.test(p.rubro||"")) return false; if(!_BAL_COD) _BAL_COD=new Set(Object.values(BAL_PLU));
   return _BAL_COD.has(p.cod) || /X ?KG/i.test(p.desc||"") || /^(PLU)?\d{1,5}$/.test(p.bc||""); }
-function calcLinea(l){
+// Pago dividido: MIX guarda, por renglón, la mezcla de la parte en efectivo (con descuento) y la otra parte (sin él). La arma totalesPago().
+let MIX=null;
+function calcLinea(l){ return (MIX && MIX.get(l)) || calcLinea0(l); }
+function calcLinea0(l){
   const {p,q} = l; const lista = (l.fijo!=null) ? l.fijo : q*p.precio;
   let bruto = lista, ofertaUnid = 0, ofertaMonto = 0;
   if (p.oferta && q >= p.oferta.cant){
@@ -870,17 +873,25 @@ function packRegla(p){ if(!p) return null; if(p._pk!==undefined) return p._pk; c
   else if (/^LECHE\b/.test(d) && /LECHE/.test(r)) x={key:"cod:"+p.cod, n:12, txt:"caja de 12 leches"};
   else if (r==="ARROZ" && /(1\s*KG?\b|X1KG|1000\s*G)/.test(d)) x={key:"cod:"+p.cod, n:10, txt:"pack de 10"};
   p._pk=x; return x; }
+// PAGO DIVIDIDO (Gustavo 28/12): la parte en efectivo lleva el descuento de efectivo; la parte en débito, crédito, QR, etc. no.
+// Vale igual si Efectivo es el primer medio o el segundo. Los combos también se calculan por separado para cada parte.
 function totalesPago(){
+  MIX=null;
   const sp=$("spOn"), t=totales();
   if (!sp || !sp.checked || pago==="Cuenta corriente") return t;
   const m2=$("spMed2").value, m1=Math.max(0,+$("spM1").value||0), p0=pago;
-  pago=m2; const tl=totales(); pago=p0;
-  let total, resto;
-  if (p0==="Efectivo"){ const f=t.total>0?Math.min(1,m1/t.total):0; resto=(1-f)*tl.total; total=m1+resto; t.efe=t.efe*f; }
-  else { resto=Math.max(0,tl.total-m1); total=tl.total; t.efe=0; }
-  if (p0==="Efectivo"){ const r=red100(total); resto+=r-total; total=r; }
-  else if (t.efe>0.5 || Math.abs(t.ajuste)>0.5){ const r=red50(total); resto+=r-total; total=r; } t.redondeo=0;
-  t.total=total; t.split=[{medio:p0,monto:Math.min(m1,total)},{medio:m2,monto:resto}];
+  const con=(m,combos)=>{ pago=m; if(combos) aplicarCombos(); const r={t:totales(), l:carrito.map(calcLinea0)}; pago=p0; if(combos) aplicarCombos(); return r; };
+  const hayEfe = (p0==="Efectivo")!==(m2==="Efectivo");
+  const otro = con(p0==="Efectivo"?m2:(hayEfe?p0:m2), hayEfe), efe = hayEfe ? con("Efectivo",true) : otro;
+  // f = parte de la mercadería que se paga en efectivo
+  const f = !hayEfe ? 0 : p0==="Efectivo" ? (efe.t.total>0?Math.min(1,m1/efe.t.total):0) : (otro.t.total>0?1-Math.min(1,m1/otro.t.total):0);
+  const mz=(a,b)=>f*a+(1-f)*b;
+  let total = !hayEfe ? otro.t.total : p0==="Efectivo" ? Math.min(m1,efe.t.total)+(1-f)*otro.t.total : Math.min(m1,otro.t.total)+f*efe.t.total;
+  if (hayEfe) total=red100(total); else if (Math.abs(otro.t.ajuste)>0.5) total=red50(total);
+  ["lista","oferta","efe","combo","recCig","ajuste"].forEach(k=>t[k]=mz(efe.t[k],otro.t[k]));
+  t.redondeo = total-(t.lista-t.oferta-t.combo-t.efe+t.recCig+t.ajuste);
+  MIX=new Map(carrito.map((l,i)=>{ const a=efe.l[i], b=otro.l[i], c={...(f>0?a:b)}; ["oferta","combo","desc","neto"].forEach(k=>c[k]=mz(a[k],b[k])); return [l,c]; }));
+  const p1=Math.min(m1,total); t.total=total; t.split=[{medio:p0,monto:p1},{medio:m2,monto:total-p1}];
   return t;
 }
 // Redondeo con descuento: resto 0-25 baja a 00; 26-75 va a 50; más de 75 sube a 100
@@ -1071,7 +1082,7 @@ function agregar(texto){
 
 function render(flash){
   try{ const vo=vencEnOferta(); carrito.forEach(l=>{ if(l.dto===undefined && vo.has(l.p.cod)){ l.dto=10; l.vto=true; } }); }catch(e){}
-  aplicarCombos();
+  aplicarCombos(); totalesPago();   // totalesPago arma la mezcla del pago dividido para los renglones
   const tb = $("tbody");
   const __ae=document.activeElement, __foco=(__ae && tb.contains(__ae) && __ae.id) ? {id:__ae.id, s:__ae.selectionStart, e:__ae.selectionEnd} : null;
   if (!carrito.length) tb.innerHTML = '<tr><td colspan="6" class="empty">Escaneá el primer producto para empezar la venta.</td></tr>';
@@ -1481,7 +1492,9 @@ function cobrar(){
   if (!$("cajero").value.trim()){ aviso("Ingresá con tu clave antes de cobrar."); abrirLogin(); return; }
   forzarRemito(); aplicarCombos();
   const t = totalesPago();
+  if (t.split && t.split[0].medio===t.split[1].medio) { aviso("Los dos medios de pago son iguales: cambiá el segundo."); return; }
   if (t.split && !(t.split[0].monto>0)) { aviso("Poné el monto del primer medio de pago."); return; }
+  if (t.split && !(Math.round(t.split[1].monto)>0)) { aviso("El monto de "+pago+" ya cubre toda la venta: destildá Pago dividido."); return; }
   let cliCC = null, bolCC = null;
   const ccSp = t.split && t.split[1].medio==="Cuenta corriente";
   if (pago==="Cuenta corriente" || ccSp){
@@ -1502,13 +1515,16 @@ function cobrar(){
   try { $("ticket").innerHTML = `<h3>Venta #${v.nro}</h3><div style="color:var(--muted)">${v.fecha} ${v.hora} · ${v.caja} · ${v.cajero}</div><hr>`+
     v.items.map(i=>`<div class="tl num"><span>${i.q} ${i.desc}</span><span>${fmt(i.importe)}</span></div>`).join("")+
     `<hr><div class="tl num" style="font-size:20px;font-weight:700"><span>TOTAL</span><span>${fmt(v.total)}</span></div>
-     <div class="tl"><span>${v.pago}</span><span>${v.comp}</span></div>${(v.pagos||[]).map(x=>`<div class="tl num" style="font-size:13px"><span>  ${x.medio}</span><span>${fmt(x.monto)}</span></div>`).join("")}${v.clienteFA?`<hr><div class="tl"><span>Cliente</span><b>${v.clienteFA.razon}</b></div><div class="tl num"><span>${v.clienteFA.cuit?"CUIT":"DNI"}</span><span>${v.clienteFA.cuit?fmtCuit(v.clienteFA.cuit):(v.clienteFA.doc||"—")}</span></div><div class="tl"><span>Condición IVA</span><span>${v.clienteFA.cond}</span></div><div class="tl"><span>Domicilio</span><span>${v.clienteFA.dom||"—"}</span></div><hr>`:""}${cliCC?`<div class="tl"><span>A cuenta de</span><span>${v.cliente}</span></div><div class="tl num"><span>Saldo de la cuenta</span><span>${fmt(cliCC.saldo)}</span></div><div class="tl"><span>Vence</span><span>${new Date(new Date(cliCC.desde+"T12:00").getTime()+(PLAZO_CC-1)*86400000).toLocaleDateString("es-AR")}</span></div>`:(v.cliente?`<div class="tl"><span>Cliente</span><span>${v.cliente}</span></div>`:"")}${v.ajusteMotivo?`<div class="tl"><span>Motivo ajuste</span><span>${v.ajusteMotivo}</span></div>`:""}
+     <div class="tl"><span>${pagoTxt(v)}</span><span>${v.comp}</span></div>${(v.pagos||[]).map(x=>`<div class="tl num" style="font-size:13px"><span>  ${x.medio}</span><span>${fmt(x.monto)}</span></div>`).join("")}${v.clienteFA?`<hr><div class="tl"><span>Cliente</span><b>${v.clienteFA.razon}</b></div><div class="tl num"><span>${v.clienteFA.cuit?"CUIT":"DNI"}</span><span>${v.clienteFA.cuit?fmtCuit(v.clienteFA.cuit):(v.clienteFA.doc||"—")}</span></div><div class="tl"><span>Condición IVA</span><span>${v.clienteFA.cond}</span></div><div class="tl"><span>Domicilio</span><span>${v.clienteFA.dom||"—"}</span></div><hr>`:""}${cliCC?`<div class="tl"><span>A cuenta de</span><span>${v.cliente}</span></div><div class="tl num"><span>Saldo de la cuenta</span><span>${fmt(cliCC.saldo)}</span></div><div class="tl"><span>Vence</span><span>${new Date(new Date(cliCC.desde+"T12:00").getTime()+(PLAZO_CC-1)*86400000).toLocaleDateString("es-AR")}</span></div>`:(v.cliente?`<div class="tl"><span>Cliente</span><span>${v.cliente}</span></div>`:"")}${v.ajusteMotivo?`<div class="tl"><span>Motivo ajuste</span><span>${v.ajusteMotivo}</span></div>`:""}
      <div style="font-size:12px;color:var(--muted);margin-top:8px">${v.comp==="Remito interno"?"Queda registrado en el sistema y descuenta stock. No va a ARCA.":"En el sistema final, acá se pide el CAE a ARCA y se envía por WhatsApp o correo."}</div>
      <button class="btn primary" id="btnNueva" type="button" style="width:100%;margin-top:14px">Nueva venta</button>`;
   } catch(e) { console.error("ticket", e); }
   try { arcaProcesar(v); } catch(e) { console.error("arca", e); }
   nueva(); aviso("Venta #"+v.nro+" cobrada: "+fmt(v.total)+($("chkImp").checked?" · imprimiendo ticket":""));
 }
+// Venta con dos medios de pago: el ticket dice "Pago dividido" y abajo cada medio con su monto
+const esDividido=v=>!!(v.pagos&&v.pagos.length>1), pagoTxt=v=>esDividido(v)?"Pago dividido":v.pago;
+const pagosTicket=(v,cl="r")=>esDividido(v)?v.pagos.map(x=>`<div class="${cl}"><span>&nbsp;&nbsp;${String(x.medio).replace(/</g,"&lt;")}</span><span>${fmt(x.monto)}</span></div>`).join(""):"";
 function imprimirTicket(v){
   const esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
   const h=`<html><head><meta charset="utf-8"><style>@page{size:58mm auto;margin:0}body{font-family:Arial,sans-serif;font-size:11px;width:44mm;margin:0 0 0 1mm;overflow-wrap:anywhere}
@@ -1517,7 +1533,7 @@ function imprimirTicket(v){
   <div>Venta #${v.nro} - ${v.fecha} ${v.hora}</div><div>${esc(v.caja)} - ${esc(v.cajero)}</div><hr>
   ${v.items.map(i=>`<div>${esc(i.q)} ${esc(i.desc)}</div><div class="r"><span></span><span>${fmt(i.importe)}</span></div>`).join("")}
   <hr><div class="r t"><span>TOTAL</span><span>${fmt(v.total)}</span></div>
-  <div class="r"><span>${esc(v.pago)}</span><span>${esc(v.comp)}</span></div><hr><div class="c">Gracias por su compra</div><div class="c">No valido como factura</div></body></html>`;
+  <div class="r"><span>${esc(pagoTxt(v))}</span><span>${esc(v.comp)}</span></div>${pagosTicket(v)}<hr><div class="c">Gracias por su compra</div><div class="c">No valido como factura</div></body></html>`;
   let f=document.getElementById("printFrame"); if(f) f.remove();
   f=document.createElement("iframe"); f.id="printFrame"; f.style.cssText="position:fixed;width:0;height:0;border:0;right:0;bottom:0";
   document.body.appendChild(f); f.contentDocument.open(); f.contentDocument.write(h); f.contentDocument.close();
@@ -2393,7 +2409,7 @@ function verVenta(v){
   const cambios = (v.cambiosPago||[]).map(c=>`<div class="tl" style="font-size:12px;color:var(--off)"><span>Pago corregido ${escH(c.dia)} ${escH((c.hora||"").slice(0,5))} por ${escH(c.quien)}${c.autorizo?` (autorizó ${escH(c.autorizo)})`:""}</span><span>${escH(c.de)} → ${escH(c.a)}</span></div>`).join("");
   $("ticket").innerHTML=`<h3>${escH(v.comp)} #${v.nro}</h3><div style="color:var(--muted)">${v.fecha} ${v.hora} · ${escH(v.caja)} · ${escH(v.cajero)}${v.ref?` · sobre comprobante #${v.ref}`:""}</div><hr>`+
     v.items.map(i=>`<div class="tl num"><span>${i.q} ${escH(i.desc)}</span><span>${fmt(i.importe)}</span></div>`).join("")+
-    `<hr><div class="tl num" style="font-size:20px;font-weight:700"><span>TOTAL</span><span>${fmt(v.total)}</span></div><div class="tl"><span>${escH(v.pago)}</span><span>${escH(v.clienteFA?.razon||v.cliente||"Consumidor final")}</span></div>`+
+    `<hr><div class="tl num" style="font-size:20px;font-weight:700"><span>TOTAL</span><span>${fmt(v.total)}</span></div><div class="tl"><span>${escH(pagoTxt(v))}</span><span>${escH(v.clienteFA?.razon||v.cliente||"Consumidor final")}</span></div>`+
     (v.motivo?`<div class="tl"><span>Motivo</span><span>${escH(v.motivo)}</span></div><div class="tl"><span>Autorizó</span><span>${escH(v.autorizo)}</span></div>`:"")+
     (v.pagos&&v.pagos.length?v.pagos.map(x=>`<div class="tl num" style="font-size:13px"><span>  ${escH(x.medio)}</span><span>${fmt(x.monto)}</span></div>`).join(""):"")+cambios+
     (sePuede?`<button class="btn" id="btnCorrPago" type="button" style="width:100%;margin-top:14px">💳 Corregir forma de pago</button>`:"")+
@@ -2723,7 +2739,7 @@ $("btnMiDia").addEventListener("click",()=>{ mdCaja=null; miDia(); });
 function verBoleta(nro){ const [cj,nr]=String(nro).split("|"); const v=ventasHoyTodas().find(x=>x.caja===cj && x.nro==nr)||(ventasNube||[]).find(x=>x.caja===cj && x.nro==nr)||ventas.concat(window.__vn||[]).find(x=>x.caja===cj && x.nro==nr); if(!v) return;
   $("ticket").innerHTML=`<h3>${v.nc?"Nota de crédito":escH(v.comp)} #${v.nro}</h3><div style="color:var(--muted)">${escH(v.fecha)} ${escH(v.hora)} · ${escH(v.caja)} · ${escH(v.cajero)}${v.cliente?" · "+escH(v.cliente):v.clienteFA?" · "+escH(v.clienteFA.razon):""}</div><hr>`+
    (v.items||[]).map(i=>`<div class="tl num"><span>${escH(i.q)} ${escH(i.desc)}</span><span>${fmt(i.importe)}</span></div>`).join("")+
-   `<hr><div class="tl num" style="font-size:20px;font-weight:700"><span>TOTAL</span><span>${fmt(v.total)}</span></div><div class="tl"><span>Pago</span><span>${escH(v.pago)}</span></div>
+   `<hr><div class="tl num" style="font-size:20px;font-weight:700"><span>TOTAL</span><span>${fmt(v.total)}</span></div><div class="tl"><span>Pago</span><span>${escH(pagoTxt(v))}</span></div>${pagosTicket(v,"tl num")}
    <button class="btn" id="btnImpBol" type="button" style="width:100%;margin-top:14px">🖨 Reimprimir ticket</button>
    ${(!v.nc && !v.cae && !v.facturado && ventas.includes(v) && v.comp!=="Consumo interno")?`<div style="display:flex;gap:6px;margin-top:8px;align-items:center"><span style="white-space:nowrap">Cambiar a:</span><select id="ccCompSel" style="flex:1">${["Factura B","Remito interno","Factura A"].filter(c=>c!==v.comp).map(c=>`<option>${c}</option>`).join("")}</select><button class="btn" id="ccCompOk" type="button">Cambiar y reimprimir</button></div>`:(v.cae?`<div class="hint" style="margin-top:8px">Ya tiene CAE de ARCA: para cambiarla hay que hacer una nota de crédito.</div>`:"")}
    <button class="btn" id="btnMiDia2" type="button" style="width:100%;margin-top:8px">← Volver a los movimientos</button>
@@ -5349,7 +5365,7 @@ imprimirTicket=function(v){
   ${c?`<hr><div>${esc(c.razon)}</div><div>${c.cuit?"CUIT "+esc(c.cuit):c.doc?"DNI "+esc(c.doc):""}</div><div>${esc(c.cond||"")}</div>`:`<div>A CONSUMIDOR FINAL</div>`}<hr>
   ${v.items.map(i=>`<div>${esc(i.q)} ${esc(i.desc)}</div><div class="r"><span>${esA?"IVA "+(i.iva!=null?i.iva:ivaDe(i.cod))+"%":""}</span><span>${fmt(Math.abs(i.importe))}</span></div>`).join("")}
   <hr>${esA?`<div class="r"><span>Neto gravado</span><span>${fmt(a.neto)}</span></div><div class="r"><span>IVA</span><span>${fmt(a.iva)}</span></div>${a.exento?`<div class="r"><span>Exento</span><span>${fmt(a.exento)}</span></div>`:""}`:""}
-  <div class="r t"><span>TOTAL</span><span>${fmt(a.total)}</span></div><div class="r"><span>${esc(v.pago)}</span><span></span></div>
+  <div class="r t"><span>TOTAL</span><span>${fmt(a.total)}</span></div><div class="r"><span>${esc(pagoTxt(v))}</span><span></span></div>${pagosTicket(v)}
   ${esA?"":`<hr><div style="font-size:9.5px">Régimen de Transparencia Fiscal al Consumidor (Ley 27.743)</div><div class="r"><span>IVA contenido</span><span>${fmt(a.iva)}</span></div>`}
   <hr><div>CAE: ${esc(a.cae)}</div><div>Vto. CAE: ${fv.slice(6,8)}/${fv.slice(4,6)}/${fv.slice(0,4)}</div>
   ${qr?`<div class="c"><img src="${qr}" width="110" height="110"></div>`:""}<div class="c">Comprobante autorizado por ARCA</div><div class="c">Gracias por su compra</div></body></html>`;
