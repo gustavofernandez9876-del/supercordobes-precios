@@ -459,6 +459,13 @@ table.lt tbody tr:hover,table.lt tbody tr.sel{background:var(--soft)}
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary" type="button" id="envOk" style="flex:1">Entendido</button><button class="btn" type="button" id="envHacer" style="flex:1">Hacer el remito del envase</button></div>
   </div>
 </div>
+<div class="modal" id="vaModal" hidden>
+  <div class="ticket" role="alertdialog" aria-labelledby="vaTit" aria-describedby="vaTxt" style="max-width:460px;border:3px solid var(--off)">
+    <h3 id="vaTit" style="color:var(--off)"></h3>
+    <div id="vaTxt" style="font-size:16px;line-height:1.4"></div>
+    <div id="vaBot" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"></div>
+  </div>
+</div>
 <div class="modal" id="cobModal" hidden>
   <div class="ticket ci" role="dialog" aria-labelledby="cobTit" style="max-width:560px;width:100%">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><h3 id="cobTit">Cobrar cuenta corriente</h3><button class="del" id="cobX" type="button" aria-label="Cerrar">×</button></div>
@@ -1956,7 +1963,7 @@ function abrirCierre(){
   const tAnt=turnoAnterior(); ciSolo=(tAnt&&!ciTodo)?tAnt:null;
   ciMovs=[]; $("ciQuien").value=$("cajero").value; $("ciFondo").value=ciF().length?ciF().reduce((a,f)=>a+f.monto,0):"";
   const ucT=ultimoCierreTs($("caja").value), desdeTxt=ucT ? " · desde el cierre anterior ("+new Date(ucT).toLocaleString("es-AR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})+")" : "";
-  $("ciCab").innerHTML=`${$("caja").value}${desdeTxt} · ${ciV().length} comprobantes y ${ciC().length} cobros de cuenta corriente sin cerrar`+htmlSolo(tAnt)+htmlOtros(otrosCajeros(ciV(),ciResp()))+htmlPorComp(porComp(ciV()));
+  $("ciCab").innerHTML=`${$("caja").value}${desdeTxt} · ${ciV().length} comprobantes y ${ciC().length} cobros de cuenta corriente sin cerrar`+(vAbiertas().length?`<div style="margin-top:8px;padding:8px;border:2px solid var(--off);border-radius:8px;color:var(--off)"><b>⚠ Quedó sin cobrar</b>${vAbiertas().map(x=>`<div>${escH(txtVA(x))}</div>`).join("")}</div>`:"")+htmlSolo(tAnt)+htmlOtros(otrosCajeros(ciV(),ciResp()))+htmlPorComp(porComp(ciV()));
   $("ciBill").innerHTML=BILLETES.map(b=>`<label for="ciB${b}"><b>$${b.toLocaleString("es-AR")}</b><i aria-hidden="true">×</i><input id="ciB${b}" type="number" min="0" step="1" inputmode="numeric" data-b="${b}"><span id="ciBt${b}">$ 0</span></label>`).join("")+
     `<label for="ciMon"><b>Monedas</b><i aria-hidden="true">$</i><input id="ciMon" type="number" min="0" step="10" inputmode="numeric"><span></span></label>`;
   $("ciArq").innerHTML=`<span class="h">Medio</span><span class="h">Según sistema</span><span class="h">Declarado</span><span class="h">Diferencia</span>`+
@@ -1993,6 +2000,7 @@ function confirmarCierre(){
   const c={id, ts:finTs, ...(ciSolo?{hechoTs:+id.slice(1)}:{}), desde:ultimoCierreTs($("caja").value)||null, fecha:hoy(), hora:hora(), caja:$("caja").value, turno:tur, abrio, abrioPropio:true, quien, responsable:resp, fondo:r.fondo, ingresosFondos:fs.map(f=>({hora:f.hora,concepto:f.concepto,quien:f.quien,monto:f.monto})), movimientos:ciMovs.slice(),
     billetes, monedas:+$("ciMon").value||0, sistema:r.sis, declarado:r.dec, diferencia:r.dif, ventaCuentaCorriente:r.cc,
     otrosCajeros:otrosCajeros(vs,resp), comprobantes:vs.length, notasCredito:vs.filter(v=>v.nc).length, totalComprobantes:porComp(vs).total, porComp:porComp(vs), obs:$("ciObs").value.trim()};
+  { const va=vAbiertas(); if(va.length) c.ventasSinCobrar=va.map(x=>({venta:x.i+1,productos:x.n,total:x.total,cliente:x.cliente,detalle:x.prods})); }
   const eraSolo=!!ciSolo;
   vs.forEach(v=>{ v.cierre=id; v.turno=tur; }); cs.forEach(x=>{ x.cierre=id; x.turno=tur; }); fs.forEach(f=>f.cierre=id); guardarFondos(); cierres.push(c); ciSolo=null; ciTodo=false;
   // 07/12: al cerrar su turno el cajero queda afuera: la venta siguiente pide clave (antes la caja seguía a nombre del que cerró
@@ -2047,9 +2055,20 @@ function pintarHistCierres(){
   $("ciHist").innerHTML = cierres.slice().reverse().map(c=>{ const d=Object.values(c.diferencia).filter(x=>x!=null).reduce((a,x)=>a+x,0);
     return `<div><span>${c.caja} · ${txtTurno(c)}${c.quien&&c.responsable&&c.quien!==c.responsable?" (cerró "+c.quien+")":""}${(c.otrosCajeros||[]).length?` <b style="color:var(--off)">⚠ incluye ventas de ${c.otrosCajeros.map(x=>x.cajero).join(", ")} (no cerró)</b>`:""}</span><b style="color:${Math.abs(d)<1?"var(--accent)":"var(--off)"}">${Math.abs(d)<1?"sin diferencia":(d>0?"sobrante +":"faltante −")+fmt(Math.abs(d))}</b> <button class="btn" type="button" data-impc="${c.id}" style="padding:2px 8px">🖨</button></div>`; }).join("") || '<div style="color:var(--muted)">Todavía no hay cierres.</div>';
 }
-$("btnCierre").addEventListener("click", async ()=>{ const b=$("btnCierre"); if (b.disabled) return; b.disabled=true; ciTodo=false; let n=0;
+// 30/12 (Gustavo): si Venta 1 o Venta 2 quedó con productos sin cobrar, sale un cartel antes del cierre. No bloquea: se puede cerrar igual.
+const vAbiertas=()=>window.__ventasAbiertas?window.__ventasAbiertas():[];
+const txtVA=x=>`Venta ${x.i+1}: ${x.n} producto${x.n===1?"":"s"} por ${fmt(x.total)}${x.cliente?" · "+x.cliente:""}`;
+$("btnCierre").addEventListener("click", ()=>{ const l=vAbiertas(); if(!l.length) return iniciarCierre();
+  const cu=l.map(x=>"Venta "+(x.i+1)).join(" y la ");
+  $("vaTit").textContent="⚠ Falta cerrar la "+cu;
+  $("vaTxt").innerHTML=l.map(x=>`<div style="margin:8px 0"><b>${escH(txtVA(x))}</b><br><small style="color:var(--muted)">${escH(x.prods)}</small></div>`).join("")+`<p style="margin:10px 0 0">Tiene productos cargados y <b>no está cobrada</b>. Si el cliente ya pagó, cobrala antes de cerrar la caja.</p>`;
+  $("vaBot").innerHTML=l.map(x=>`<button class="btn primary" type="button" data-vair="${x.i}" style="flex:1 1 45%">Ir a la Venta ${x.i+1}</button>`).join("")+`<button class="btn" type="button" id="vaIgual" style="flex:1 1 100%">Cerrar la caja igual</button>`;
+  $("vaModal").hidden=false; $("vaBot").querySelector("button").focus(); });
+$("vaBot").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; $("vaModal").hidden=true;
+  if(b.id==="vaIgual") iniciarCierre(); else { window.__irVenta(+b.dataset.vair); $("scan").focus(); } });
+async function iniciarCierre(){ const b=$("btnCierre"); if (b.disabled) return; b.disabled=true; ciTodo=false; let n=0;
   try { aviso("Buscando en la nube las ventas del turno…"); n=await traerTurnoNube(); } catch(e) { aviso("Sin conexión con la nube: el cierre se arma con lo que hay en esta compu."); }
-  b.disabled=false; try{ turnoAuto(); }catch(e){} abrirCierre(); if (n) aviso(`Se agregaron al cierre ${n} venta(s) de esta caja que faltaban en esta compu.`); });
+  b.disabled=false; try{ turnoAuto(); }catch(e){} abrirCierre(); if (n) aviso(`Se agregaron al cierre ${n} venta(s) de esta caja que faltaban en esta compu.`); }
 let FONDOS=[]; try{ FONDOS=JSON.parse(localStorage.getItem("cajaFondos")||"[]"); }catch(e){}
 const guardarFondos=()=>{ try{ localStorage.setItem("cajaFondos",JSON.stringify(FONDOS)); }catch(e){} };
 const fondosAb=()=>{ const c=$("caja").value, uc=ultimoCierreTs(c); return FONDOS.filter(f=>!f.cierre && f.caja===c && !(f.ts && f.ts<=uc)); };   // un fondo anterior al último cierre ya quedó cerrado (01/12)
@@ -2848,7 +2867,14 @@ confirmarCierre=function(){ const n=cierres.length; _confirmarCierrePP(); if(cie
       + `<span class="hint" style="align-self:center">Si el cliente se aparta, pasá a la otra venta y atendé al siguiente; la primera queda guardada.</span>`; }
   window.__pintarSalas=pintar;
   $("salas").addEventListener("click",e=>{ const b=e.target.closest("[data-sala]"); if(!b) return; const i=+b.dataset.sala; if(i===act) return;
-    salas[act]=foto(); act=i; cargar(salas[i]); salas[i]=null; $("modal").hidden=true; render(); $("scan").focus(); aviso("Atendiendo Venta "+(i+1)); });
+    ir(i); });
+  function ir(i){ if(i!==act){ salas[act]=foto(); act=i; cargar(salas[i]); salas[i]=null; $("modal").hidden=true; render(); } $("scan").focus(); aviso("Atendiendo Venta "+(i+1)); }
+  window.__irVenta=ir;
+  // Ventas con productos sin cobrar (para el cartel del cierre). El total de la que no está en pantalla se calcula cargándola un instante.
+  window.__ventasAbiertas=()=>{ const mia=foto(), l=[]; salas.forEach((s,i)=>{ const f=i===act?mia:s; if(!f||!f.carrito.length) return; let total=0;
+      try{ if(i!==act) cargar(f); aplicarCombos(); total=totales().total; }catch(e){} finally{ if(i!==act){ cargar(mia); try{ aplicarCombos(); }catch(e){} } }
+      const ps=f.carrito.map(x=>x.p.desc); l.push({i,n:ps.length,total,cliente:f.faCli?f.faCli.razon:"",prods:ps.slice(0,4).join(", ")+(ps.length>4?` y ${ps.length-4} más`:"")}); });
+    return l; };
   const r0=render; render=function(...a){ const x=r0.apply(this,a); try{ pintar(); }catch(e){} return x; };
   window.__otrasSalasVacias=()=>salas.every((f,i)=>i===act||!f||!f.carrito.length);
   pintar();
