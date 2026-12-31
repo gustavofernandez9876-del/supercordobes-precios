@@ -561,8 +561,8 @@ function procesar(codigo){
   if(!codigo) return;
   if(!total){ mostrar('carga'); return; }
   // Etiqueta de balanza Cuora Neo, igual que la caja: 20 + PLU(4) + importe(6, los dos últimos son centavos) + DV.
-  // También 21 + PLU(5) + importe(5, dos de centavos). Si ese código es el de barras de un producto, vale el producto.
-  var m = /^20(\d{4})(\d{6})\d$/.exec(codigo) || /^21(\d{5})(\d{5})\d$/.exec(codigo);
+  // También 21 + PLU(5) + importe(5, dos de centavos), y 23 + PLU(3) + importe(7, dos de centavos) para $10.000 o más. Si ese código es el de barras de un producto, vale el producto.
+  var m = /^20(\d{4})(\d{6})\d$/.exec(codigo) || /^21(\d{5})(\d{5})\d$/.exec(codigo) || /^23(\d{3})(\d{7})\d$/.exec(codigo);
   if(m && !buscar(codigo)){
     var pb = buscar('PLU' + parseInt(m[1],10));
     if(pb){
