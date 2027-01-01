@@ -649,9 +649,9 @@ let PRODUCTOS = [
 ];
 // Combos de oferta: se aplican solos al pasar los productos, aunque el cajero no haga nada.
 // Cada componente acepta cualquiera de sus códigos internos (ej. Coca común o sin azúcar).
-// Precio del combo según cartel (09/11/2026): $24.000 en efectivo (24/12, dictado Gustavo; antes $23.300); con débito, crédito, QR, transferencia o cuenta corriente $24.500.
+// Precio del combo según cartel (09/11/2026): $23.300 en efectivo (01/01/2027, dictado Gustavo: 23.300 la de 2,25 y 24.000 la de 2,5); con débito, crédito, QR, transferencia o cuenta corriente $24.500.
 const COMBOS = [
-  {id:"FERNET-COCA", nombre:"Fernet 750 + Coca-Cola 2,25 L", precio:24000, precioLista:24500, ejemplo:false,
+  {id:"FERNET-COCA", nombre:"Fernet 750 + Coca-Cola 2,25 L", precio:23300, precioLista:24500, ejemplo:false,
    componentes:[{nombre:"Fernet 750", codigos:["4492","341298"], cant:1},{nombre:"Coca-Cola 2,25 L", codigos:["3127","3126"], cant:1}]},
   // 01/01/2027 (dictado Gustavo 24/12 y 01/01): la Coca de 2,5 L descartable (común o sin azúcar) lleva la misma oferta. La retornable (3129) no.
   {id:"FERNET-COCA25", nombre:"Fernet 750 + Coca-Cola 2,5 L", precio:24000, precioLista:24500, ejemplo:false,
