@@ -20,7 +20,7 @@ table{border-collapse:collapse;width:100%;font-size:14px}td,th{padding:6px;borde
 const PRUEBA=/[?&]prueba\b/.test(location.search), FB="https://supercordobes-322f9-default-rtdb.firebaseio.com/"+(PRUEBA?"prueba_sc":"sc_b7Kq29xLmZ");
 const ARCA="http://127.0.0.1:8765", CUIT="20216950306", HASH="2b913d70011050f7844bfabe88c26a86e05ca2c6ed1a1a3181e8e3084bd06070";
 const $=i=>document.getElementById(i), fmt=n=>"$ "+(+n||0).toLocaleString("es-AR"), esc=t=>String(t??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])), z=(n,l)=>String(n).padStart(l,"0");
-let ID="",L=null,R={},corriendo=false;
+let ID="",L=null,T={},R={},corriendo=false;
 async function fb(p,o){ const r=await fetch(FB+"/"+p+".json",Object.assign({cache:"no-store"},o)); if(!r.ok){ const e=new Error("La nube respondió "+r.status); e.status=r.status; throw e; } return r.json(); }
 async function fbPut(p,v){ let u; for(let i=0;i<6;i++){ try{ return await fb(p,{method:"PUT",body:JSON.stringify(v)}); }catch(e){ u=e; await new Promise(s=>setTimeout(s,1500*(i+1))); } } throw u; }
 async function arca(p,o){ return (await fetch(ARCA+p,o)).json(); }
@@ -33,11 +33,16 @@ const hechos=()=>pasos().filter(p=>(R[p.k]||{}).estado==="ok").length;
 function payload(p){ const o={pv:L.pv,tipo:p.tipo,docTipo:p.tipo===1?80:99,docNro:p.tipo===1?L.cliente.cuit:0,condIva:p.tipo===1?1:5,total:p.d.total,items:p.d.items.map(i=>({importe:i.importe,iva:i.iva}))};
   if(p.tipo===8){ const a={tipo:p.d.asoc.tipo,pv:p.d.asoc.pv,nro:p.d.asoc.nro,cuit:CUIT,fecha:p.d.asoc.fecha}; o.asoc=a; o.cbtesAsoc=[a]; } return o; }
 function venta(p,x){ const a=x.r,f=String(a.fecha),dia=`${f.slice(0,4)}-${f.slice(4,6)}-${f.slice(6,8)}`,h=new Date(x.ts),nc=p.tipo===8;
-  const v={id:nc?`claude-nc-${z(L.pv,4)}-${a.nro}`:`claude-barbosa-fa-${z(L.pv,4)}-${a.nro}`,dia,fecha:`${f.slice(6,8)}/${f.slice(4,6)}/${f.slice(0,4)}`,hora:h.toTimeString().slice(0,8),ts:x.ts,turno:"Mañana",caja:"Claude (nube)",cajero:"Gustavo",cliente:"",clienteFA:L.cliente,pago:"Cuenta corriente",total:p.d.total,arca:a};
+  const v={id:nc?`claude-nc-${z(L.pv,4)}-${a.nro}`:`claude-${L.idFa||"barbosa"}-fa-${z(L.pv,4)}-${a.nro}`,dia,fecha:`${f.slice(6,8)}/${f.slice(4,6)}/${f.slice(0,4)}`,hora:h.toTimeString().slice(0,8),ts:x.ts,turno:"Mañana",caja:"Claude (nube)",cajero:"Gustavo",cliente:"",clienteFA:L.cliente,pago:"Cuenta corriente",total:p.d.total,arca:a};
   if(nc) Object.assign(v,{nc:true,comp:"Nota de crédito B",nro:`NCB-${z(L.pv,4)}-${a.nro}`,ref:p.d.nroCaja,devuelveStock:true,autorizo:"Gustavo",motivo:"Cliente Responsable Inscripto: corresponde Factura A",asoc:payload(p).asoc,items:p.d.items.map((i,n)=>({idx:n,cod:i.cod,desc:i.desc,q:i.q,importe:i.importe})),obs:`Anula la Factura B ${z(p.d.asoc.pv,4)}-${z(p.d.asoc.nro,8)} (${p.d.caja} #${p.d.nroCaja}, ${p.d.dia}) para rehacerla en Factura A. CAE ${a.cae}. Pedida por Gustavo.`});
   else Object.assign(v,{comp:"Factura A",nro:`FA-${z(L.pv,4)}-${a.nro}`,items:p.d.items.map(i=>({cod:i.cod,desc:i.desc,q:i.q,importe:i.importe,lista:i.importe})),obs:`${L.obs} CAE ${a.cae}.`});
   return v; }
 async function cerrarPaso(p,x){ if(!x.venta){ const v=venta(p,x); await fbPut(`dias/${v.dia}/ventas/${v.id}`,v); x.venta=v.id; await fbPut(`emisiones/${ID}/res/${p.k}`,x); } R[p.k]=x; pinta(); }
+// Remitos que entran en la factura: se descuentan con un movimiento interno (no va a ARCA) para no contar dos veces la venta ni el stock, y quedan marcados como facturados.
+async function remitos(){ const x=R.fa,a=x.r,f=String(a.fecha),dia=`${f.slice(0,4)}-${f.slice(4,6)}-${f.slice(6,8)}`,fecha=`${f.slice(6,8)}/${f.slice(4,6)}/${f.slice(0,4)}`;
+  for(const m of L.remitos||[]){ const fac={comp:"Factura A",fc:x.venta,fecha}, id="claude-rem-"+m.nroCaja;
+    await fbPut(`dias/${dia}/ventas/${id}`,{id,dia,fecha,hora:new Date(x.ts).toTimeString().slice(0,8),ts:x.ts,turno:"Mañana",caja:"Claude (nube)",cajero:"Gustavo",cliente:"",clienteFA:L.cliente,pago:"Cuenta corriente",total:m.total,nc:true,comp:"Remito interno",nro:"REM-"+m.nroCaja,ref:m.nroCaja,devuelveStock:true,autorizo:"Gustavo",motivo:"Remito facturado",items:m.items.map((i,n)=>({idx:n,cod:i.cod,desc:i.desc,q:i.q,importe:i.importe})),obs:`El remito ${m.caja} #${m.nroCaja} (${m.dia}) pasó a la Factura A ${z(a.pv,4)}-${z(a.nro,8)}. Movimiento interno, no es un comprobante de ARCA.`});
+    await fbPut(`dias/${m.dia}/ventas/${m.venta}/facturado`,fac); await fbPut(`correcciones/ventas/${m.venta}/facturado`,fac); } }
 async function paso(p){
   const ruta=`emisiones/${ID}/res/${p.k}`, g=await fetch(FB+"/"+ruta+".json",{headers:{"X-Firebase-ETag":"true"},cache:"no-store"}); if(!g.ok) throw new Error("La nube respondió "+g.status);
   const et=g.headers.get("ETag"); let x=await g.json();
@@ -61,8 +66,10 @@ async function emitir(){
     const e=await arca("/estado"); if(!e.ok||String(e.cuit)!==CUIT) throw new Error("El servicio de ARCA no está listo: "+(e.error||"")); if(!PRUEBA&&!e.produccion) throw new Error("El servicio de ARCA está en modo de prueba.");
     R=(await fb(`emisiones/${ID}/res`))||{};
     if(!Object.keys(R).length){ // primera vez: nadie más tiene que haberlas hecho
-      const u8=await ultimo(8),u1=await ultimo(1); if(u8!==L.ultimos.t8||u1!==L.ultimos.t1) throw new Error(`Los últimos números de ARCA no son los esperados (nota de crédito ${u8}, factura ${u1}). Puede que ya se hayan emitido desde otro lado. No hice nada: avisale a Claude.`); }
+      T=(await fb("emisiones"))||{}; const esp=(t,b)=>Math.max(b,...Object.keys(T).filter(k=>k!==ID&&T[k].pv===L.pv).flatMap(k=>Object.values(T[k].res||{})).filter(x=>x.estado==="ok"&&x.tipo===t).map(x=>+x.r.nro));   // cuenta lo emitido por otros lotes de esta página
+      const u8=await ultimo(8),u1=await ultimo(1); if(u8!==esp(8,L.ultimos.t8)||u1!==esp(1,L.ultimos.t1)) throw new Error(`Los últimos números de ARCA no son los esperados (nota de crédito ${u8}, factura ${u1}). Puede que ya se hayan emitido desde otro lado. No hice nada: avisale a Claude.`); }
     const P=pasos(); for(const p of P){ $("msg").textContent=`Emitiendo ${hechos()+1>P.length?P.length:hechos()+1} de ${P.length}… no cierres esta ventana.`; await paso(p); }
+    await remitos();
     await fbPut(`emisiones/${ID}/estado`,"EMITIDO"); L.estado="EMITIDO"; fin();
   }catch(e){ $("msg").className="mal"; $("msg").textContent=(e instanceof TypeError?"No hay conexión con el servicio de ARCA o con internet. Revisá y tocá «Seguir».":e.message); $("go").textContent="Seguir"; $("go").disabled=false; }
   corriendo=false; }
